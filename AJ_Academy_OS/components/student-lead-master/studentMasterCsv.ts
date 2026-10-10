@@ -353,8 +353,9 @@ export function parseStudentMasterMatrix(
     counsellors: { id: string; label: string; email?: string | null }[];
     currentUserId: string;
     isDbAdmin: boolean;
+    maxRows?: number;
   },
-): { payloads: StudentMasterImportPayload[]; errors: string[] } {
+): { payloads: StudentMasterImportPayload[]; errors: string[]; truncated: boolean } {
   if (matrix.length < 2) throw new Error("File must include a header row and at least one data row.");
 
   const idx = buildStudentMasterCsvHeaderIndex(matrix[0]);
@@ -364,8 +365,14 @@ export function parseStudentMasterMatrix(
 
   const payloads: StudentMasterImportPayload[] = [];
   const errors: string[] = [];
+  const maxRows = opts.maxRows && opts.maxRows > 0 ? opts.maxRows : Number.POSITIVE_INFINITY;
+  let truncated = false;
 
   for (let i = 1; i < matrix.length; i += 1) {
+    if (payloads.length >= maxRows) {
+      truncated = true;
+      break;
+    }
     const cells = matrix[i];
     if (!cells.some((c) => String(c ?? "").trim())) continue;
 
@@ -431,7 +438,7 @@ export function parseStudentMasterMatrix(
     });
   }
 
-  return { payloads, errors };
+  return { payloads, errors, truncated };
 }
 
 export function parseStudentMasterCsvRows(
@@ -441,7 +448,7 @@ export function parseStudentMasterCsvRows(
     currentUserId: string;
     isDbAdmin: boolean;
   },
-): { payloads: StudentMasterImportPayload[]; errors: string[] } {
+): { payloads: StudentMasterImportPayload[]; errors: string[]; truncated: boolean } {
   return parseStudentMasterMatrix(parseCsv(text), opts);
 }
 
@@ -501,18 +508,37 @@ export function importContactPhones(
   return [...new Set([normalizeImportPhone(row.phone), normalizeImportPhone(row.whatsapp)].filter(Boolean))];
 }
 
+export type ImportCandidateIndex = {
+  byPhone: Map<string, ImportConflictCandidate>;
+  byEmail: Map<string, ImportConflictCandidate>;
+};
+
+export function buildImportCandidateIndex(candidates: ImportConflictCandidate[]): ImportCandidateIndex {
+  const byPhone = new Map<string, ImportConflictCandidate>();
+  const byEmail = new Map<string, ImportConflictCandidate>();
+  for (const candidate of candidates) {
+    for (const phone of importContactPhones(candidate)) {
+      if (!byPhone.has(phone)) byPhone.set(phone, candidate);
+    }
+    const email = normalizeImportEmail(candidate.email);
+    if (email && !byEmail.has(email)) byEmail.set(email, candidate);
+  }
+  return { byPhone, byEmail };
+}
+
 export function matchImportCandidate(
   sheet: StudentMasterImportPayload,
   candidates: ImportConflictCandidate[],
+  index?: ImportCandidateIndex,
 ): ImportConflictCandidate | null {
-  const sheetPhones = new Set(importContactPhones(sheet));
-  if (sheetPhones.size) {
-    const byPhone = candidates.find((c) => importContactPhones(c).some((p) => sheetPhones.has(p)));
+  const lookup = index ?? buildImportCandidateIndex(candidates);
+  for (const phone of importContactPhones(sheet)) {
+    const byPhone = lookup.byPhone.get(phone);
     if (byPhone) return byPhone;
   }
   const email = normalizeImportEmail(sheet.email);
   if (email) {
-    const byEmail = candidates.find((c) => normalizeImportEmail(c.email) === email);
+    const byEmail = lookup.byEmail.get(email);
     if (byEmail) return byEmail;
   }
   return null;
@@ -525,9 +551,10 @@ export function partitionImportPayloads(
   const conflicts: ImportConflictRow[] = [];
   const fresh: StudentMasterImportPayload[] = [];
   const usedExisting = new Set<string>();
+  const index = buildImportCandidateIndex(candidates);
 
-  payloads.forEach((sheet, index) => {
-    const existing = matchImportCandidate(sheet, candidates);
+  payloads.forEach((sheet, indexNo) => {
+    const existing = matchImportCandidate(sheet, candidates, index);
     if (!existing) {
       fresh.push(sheet);
       return;
@@ -540,7 +567,7 @@ export function partitionImportPayloads(
     const changed = importFieldsChanged(sheet, existing);
     const anyChanged = changed.statusChanged || changed.stageChanged || changed.priorityChanged;
     conflicts.push({
-      key: `${existing.id}:${index}`,
+      key: `${existing.id}:${indexNo}`,
       sheet,
       existing,
       defaultAction: anyChanged ? "update" : "skip",

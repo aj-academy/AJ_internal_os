@@ -69,10 +69,7 @@ import {
 import {
   downloadStudentMasterImportTemplate,
   exportStudentMasterCsv,
-  importContactPhones,
   importPayloadForUpdate,
-  normalizeImportEmail,
-  normalizeImportPhone,
   parseStudentMasterMatrix,
   partitionImportPayloads,
   studentMasterFileToMatrix,
@@ -82,6 +79,15 @@ import {
   type ImportConflictRow,
   type StudentMasterImportPayload,
 } from "@/components/student-lead-master/studentMasterCsv";
+import {
+  STUDENT_MASTER_IMPORT_CHUNK,
+  STUDENT_MASTER_IMPORT_CONCURRENCY,
+  STUDENT_MASTER_IMPORT_CONFLICT_REVIEW_MAX,
+  STUDENT_MASTER_IMPORT_MAX_ROWS,
+  chunkItems,
+  postStudentMasterImportChunk,
+  runWithConcurrency,
+} from "@/lib/student-lead-master/bulkImport";
 import { LeadImportConflictModal } from "@/components/student-lead-master/LeadImportConflictModal";
 import { LeadImportCleanupPanel } from "@/components/student-lead-master/LeadImportCleanupPanel";
 import { formatDateTimeIST, formatDisplayDate } from "@/lib/datetime";
@@ -370,6 +376,54 @@ function numOrNull(raw: string) {
   return Number.isFinite(n) ? n : null;
 }
 
+type ImportProgress = {
+  phase: "reading" | "checking" | "uploading" | "refreshing";
+  done: number;
+  total: number;
+  created: number;
+  updated: number;
+  skipped: number;
+  failed: number;
+};
+
+function yieldToUi() {
+  return new Promise<void>((resolve) => {
+    window.setTimeout(resolve, 0);
+  });
+}
+
+function ImportProgressBanner({ progress }: { progress: ImportProgress }) {
+  const label =
+    progress.phase === "reading"
+      ? "Reading file…"
+      : progress.phase === "checking"
+        ? "Checking existing leads…"
+        : progress.phase === "refreshing"
+          ? "Finishing import…"
+          : "Uploading leads…";
+  const pct = progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
+  return (
+    <div className="rounded-2xl border border-[#c9a227] bg-[#fff8e1] px-4 py-3" aria-live="polite">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold text-[#0f172a]">{label}</p>
+        <p className="text-sm tabular-nums text-[#334155]">
+          {progress.created.toLocaleString()} / {Math.max(progress.total, progress.created).toLocaleString()} leads
+          uploaded
+        </p>
+      </div>
+      <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#f1e4b8]">
+        <div className="h-full rounded-full bg-[#c9a227] transition-[width] duration-200" style={{ width: `${pct}%` }} />
+      </div>
+      <p className="mt-2 text-xs text-[#64748b]">
+        {progress.done.toLocaleString()} of {progress.total.toLocaleString()} processed
+        {progress.updated ? ` · ${progress.updated.toLocaleString()} updated` : ""}
+        {progress.skipped ? ` · ${progress.skipped.toLocaleString()} skipped` : ""}
+        {progress.failed ? ` · ${progress.failed.toLocaleString()} failed` : ""}
+      </p>
+    </div>
+  );
+}
+
 export function StudentMasterWorkbench({ role, fullAccess = false }: { role: AppRole; fullAccess?: boolean }) {
   const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
@@ -507,7 +561,10 @@ export function StudentMasterWorkbench({ role, fullAccess = false }: { role: App
   );
 
   const importFileRef = useRef<HTMLInputElement>(null);
+  const importingRef = useRef(false);
+  const importExtraNoteRef = useRef("");
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
   const [importConflicts, setImportConflicts] = useState<ImportConflictRow[] | null>(null);
   const [importFresh, setImportFresh] = useState<StudentMasterImportPayload[]>([]);
   const [importParseErrors, setImportParseErrors] = useState<string[]>([]);
@@ -522,7 +579,7 @@ export function StudentMasterWorkbench({ role, fullAccess = false }: { role: App
         .from("clients")
         .select(select)
         .order("updated_at", { ascending: false })
-        .limit(isAdmin ? 1200 : 300);
+        .limit(isAdmin ? 1200 : 1000);
       if (!isAdmin && currentUserId) q = q.eq("assigned_to", currentUserId);
     return q.returns<CrmClientRow[]>();
     },
@@ -613,7 +670,7 @@ export function StudentMasterWorkbench({ role, fullAccess = false }: { role: App
 
   /** Refresh clients without clearing UI; follow-ups/activities refetch via the clients effect. */
   const silentRefreshCrm = useCallback(async () => {
-    if (!currentUserId) return;
+    if (!currentUserId || importingRef.current) return;
     const seq = ++crmRefreshSeqRef.current;
     crmRefreshingRef.current = true;
     setCrmRefreshing(true);
@@ -2204,57 +2261,36 @@ export function StudentMasterWorkbench({ role, fullAccess = false }: { role: App
     );
   };
 
-  const insertImportPayloads = async (payloads: StudentMasterImportPayload[]) => {
+  const insertImportPayloads = async (
+    payloads: StudentMasterImportPayload[],
+    onChunk?: (inserted: number, failed: number) => void,
+  ) => {
     let ok = 0;
     let fail = 0;
     const rowErrors: string[] = [];
-    const chunkSize = 150;
-    for (let i = 0; i < payloads.length; i += chunkSize) {
-      const chunk = payloads.slice(i, i + chunkSize);
-      const { error: chunkError } = await supabase.from("clients").insert(chunk);
-      if (!chunkError) {
-        ok += chunk.length;
-        continue;
-      }
-      for (const payload of chunk) {
-        const { error: insertError } = await supabase.from("clients").insert(payload);
-        if (insertError) {
-          fail += 1;
-          rowErrors.push(insertError.message);
-        } else {
-          ok += 1;
-        }
-      }
-    }
+    const chunks = chunkItems(payloads, STUDENT_MASTER_IMPORT_CHUNK);
+    if (!chunks.length) return { ok, fail, rowErrors };
+
+    await runWithConcurrency(chunks, STUDENT_MASTER_IMPORT_CONCURRENCY, async (chunk) => {
+      const result = await postStudentMasterImportChunk(chunk);
+      ok += result.inserted;
+      fail += result.failed;
+      rowErrors.push(...result.errors);
+      onChunk?.(result.inserted, result.failed);
+      return result;
+    });
     return { ok, fail, rowErrors };
   };
 
-  const loadImportConflictCandidates = async (
-    payloads: StudentMasterImportPayload[],
-  ): Promise<ImportConflictCandidate[]> => {
+  const loadImportConflictCandidates = async (): Promise<ImportConflictCandidate[]> => {
     const select = "id,lead_name,name,phone,whatsapp,email,status,lead_stage,priority,assigned_to";
     const byId = new Map<string, ImportConflictCandidate>();
-
-    const emails = [
-      ...new Set(payloads.map((p) => normalizeImportEmail(p.email)).filter(Boolean)),
-    ];
-    // Raw sheet values + normalized digits (exact .in may miss +91 / spacing variants).
-    const phoneQueryValues = [
-      ...new Set(
-        payloads.flatMap((p) =>
-          [String(p.phone || "").trim(), String(p.whatsapp || "").trim(), ...importContactPhones(p)].filter(Boolean),
-        ),
-      ),
-    ];
-    const wantedPhones = new Set(payloads.flatMap((p) => importContactPhones(p)));
-
     const merge = (rows: ImportConflictCandidate[] | null | undefined) => {
       for (const r of rows ?? []) {
         if (r?.id) byId.set(r.id, r);
       }
     };
 
-    // Prefer already-loaded Student Master rows (same visibility as the list).
     merge(
       clients.map((c) => ({
         id: c.id,
@@ -2270,51 +2306,16 @@ export function StudentMasterWorkbench({ role, fullAccess = false }: { role: App
       })),
     );
 
-    for (let i = 0; i < emails.length; i += 100) {
-      const chunk = emails.slice(i, i + 100);
-      let q = supabase.from("clients").select(select).in("email", chunk);
+    const pageSize = 1000;
+    const maxRows = 20_000;
+    for (let from = 0; from < maxRows; from += pageSize) {
+      let q = supabase.from("clients").select(select).order("id", { ascending: true }).range(from, from + pageSize - 1);
       if (!isAdmin && currentUserId) q = q.eq("assigned_to", currentUserId);
-      const { data, error } = await q.limit(500);
+      const { data, error } = await q;
       if (error) throw new Error(error.message);
-      merge(data as ImportConflictCandidate[]);
-    }
-
-    for (let i = 0; i < phoneQueryValues.length; i += 100) {
-      const chunk = phoneQueryValues.slice(i, i + 100);
-      let qPhone = supabase.from("clients").select(select).in("phone", chunk);
-      let qWa = supabase.from("clients").select(select).in("whatsapp", chunk);
-      if (!isAdmin && currentUserId) {
-        qPhone = qPhone.eq("assigned_to", currentUserId);
-        qWa = qWa.eq("assigned_to", currentUserId);
-      }
-      const [phoneRes, waRes] = await Promise.all([qPhone.limit(500), qWa.limit(500)]);
-      if (phoneRes.error) throw new Error(phoneRes.error.message);
-      if (waRes.error) throw new Error(waRes.error.message);
-      merge(phoneRes.data as ImportConflictCandidate[]);
-      merge(waRes.data as ImportConflictCandidate[]);
-    }
-
-    // Digits-normalized phone/whatsapp match against owned portfolio (handles +91 vs local format).
-    if (!isAdmin && currentUserId) {
-      const { data, error } = await supabase
-        .from("clients")
-        .select(select)
-        .eq("assigned_to", currentUserId)
-        .limit(5000);
-      if (error) throw new Error(error.message);
-      merge(data as ImportConflictCandidate[]);
-    } else if (isAdmin && wantedPhones.size) {
-      const { data, error } = await supabase
-        .from("clients")
-        .select(select)
-        .or("phone.not.is.null,whatsapp.not.is.null")
-        .limit(8000);
-      if (error) throw new Error(error.message);
-      merge(
-        ((data as ImportConflictCandidate[]) ?? []).filter((c) =>
-          importContactPhones(c).some((p) => wantedPhones.has(p)),
-        ),
-      );
+      const rows = (data as ImportConflictCandidate[] | null) ?? [];
+      merge(rows);
+      if (rows.length < pageSize) break;
     }
 
     return [...byId.values()];
@@ -2332,14 +2333,17 @@ export function StudentMasterWorkbench({ role, fullAccess = false }: { role: App
     fresh: StudentMasterImportPayload[];
     actions: Record<string, ImportConflictAction>;
     parseErrors: string[];
+    presetSkipped?: number;
+    extraNote?: string;
   }) => {
+    importingRef.current = true;
     setImporting(true);
     setError(null);
     setSuccess(null);
     try {
       let created = 0;
       let updated = 0;
-      let skipped = 0;
+      let skipped = opts.presetSkipped ?? 0;
       let fail = opts.parseErrors.length;
       const rowErrors = [...opts.parseErrors];
 
@@ -2365,54 +2369,135 @@ export function StudentMasterWorkbench({ role, fullAccess = false }: { role: App
         }
       }
 
-      const insertResult = await insertImportPayloads(toInsert);
-      created += insertResult.ok;
-      fail += insertResult.fail;
+      const planned = toInsert.length + updated + skipped + fail;
+      setImportProgress({
+        phase: "uploading",
+        done: updated + skipped,
+        total: Math.max(planned, 1),
+        created: 0,
+        updated,
+        skipped,
+        failed: fail,
+      });
+      await yieldToUi();
+
+      const insertResult = await insertImportPayloads(toInsert, (inserted, failed) => {
+        setImportProgress((prev) => {
+          if (!prev) {
+            return {
+              phase: "uploading",
+              done: inserted + failed + updated + skipped,
+              total: planned,
+              created: inserted,
+              updated,
+              skipped,
+              failed: fail + failed,
+            };
+          }
+          return {
+            ...prev,
+            phase: "uploading",
+            done: prev.done + inserted + failed,
+            created: prev.created + inserted,
+            failed: prev.failed + failed,
+          };
+        });
+      });
+      created = insertResult.ok;
+      fail = opts.parseErrors.length + insertResult.fail;
       rowErrors.push(...insertResult.rowErrors);
 
+      setImportProgress((prev) => ({
+        phase: "refreshing",
+        done: prev?.total ?? planned,
+        total: prev?.total ?? planned,
+        created,
+        updated,
+        skipped,
+        failed: fail,
+      }));
       await reload();
       clearImportConflictState();
       setSuccess(
-        `Import complete: ${created} added, ${updated} updated, ${skipped} skipped, ${fail} failed.${
+        `Import complete: ${created.toLocaleString()} added, ${updated.toLocaleString()} updated, ${skipped.toLocaleString()} skipped, ${fail.toLocaleString()} failed.${
           rowErrors.length ? ` ${rowErrors.slice(0, 3).join(" ")}` : ""
-        }`,
+        }${opts.extraNote ?? ""}`,
       );
     } catch (e) {
       setError(friendlyError(e));
     } finally {
+      importingRef.current = false;
       setImporting(false);
+      setImportProgress(null);
       if (importFileRef.current) importFileRef.current.value = "";
     }
   };
 
   const handleImportStudents = async (file: File) => {
     if (!currentUserId || !canWriteOwnLeads) return;
+    importingRef.current = true;
     setImporting(true);
     setError(null);
     setSuccess(null);
     clearImportConflictState();
+    setImportProgress({
+      phase: "reading",
+      done: 0,
+      total: 0,
+      created: 0,
+      updated: 0,
+      skipped: 0,
+      failed: 0,
+    });
+    await yieldToUi();
+    let handedOff = false;
     try {
       const matrix = await studentMasterFileToMatrix(file);
-      const { payloads, errors } = parseStudentMasterMatrix(matrix, {
+      setImportProgress((prev) => (prev ? { ...prev, phase: "checking" } : prev));
+      await yieldToUi();
+      const { payloads, errors, truncated } = parseStudentMasterMatrix(matrix, {
         counsellors: employeesForSelect,
         currentUserId,
         isDbAdmin,
+        maxRows: STUDENT_MASTER_IMPORT_MAX_ROWS,
       });
+      const extraNote = truncated
+        ? ` Only the first ${STUDENT_MASTER_IMPORT_MAX_ROWS.toLocaleString()} data rows were imported.`
+        : "";
+      importExtraNoteRef.current = extraNote;
 
       if (!payloads.length) {
         setError(errors[0] || "No valid rows to import.");
         return;
       }
 
-      const candidates = await loadImportConflictCandidates(payloads);
+      setImportProgress((prev) =>
+        prev ? { ...prev, total: payloads.length, phase: "checking" } : prev,
+      );
+      const candidates = await loadImportConflictCandidates();
       const { conflicts, fresh } = partitionImportPayloads(payloads, candidates);
 
       if (!conflicts.length) {
+        handedOff = true;
         await applyStudentImport({
           conflicts: [],
           fresh,
           actions: {},
           parseErrors: errors,
+          extraNote,
+        });
+        return;
+      }
+
+      if (conflicts.length > STUDENT_MASTER_IMPORT_CONFLICT_REVIEW_MAX) {
+        handedOff = true;
+        await applyStudentImport({
+          conflicts: [],
+          fresh,
+          actions: {},
+          parseErrors: errors,
+          presetSkipped: conflicts.length,
+          extraNote,
         });
         return;
       }
@@ -2423,13 +2508,18 @@ export function StudentMasterWorkbench({ role, fullAccess = false }: { role: App
       setImportFresh(fresh);
       setImportParseErrors(errors);
       setImportConflictActions(defaults);
+      setImportProgress(null);
       setSuccess(
         `Found ${conflicts.length} matching lead(s). Review the popup, then Apply import. ${fresh.length} new row(s) ready.`,
       );
     } catch (e) {
       setError(friendlyError(e));
     } finally {
-      setImporting(false);
+      if (!handedOff) {
+        importingRef.current = false;
+        setImporting(false);
+        setImportProgress(null);
+      }
       if (importFileRef.current) importFileRef.current.value = "";
     }
   };
@@ -2490,6 +2580,7 @@ export function StudentMasterWorkbench({ role, fullAccess = false }: { role: App
         </div>
       ) : null}
       {success ? <Banner tone="success" message={success} onDismiss={() => setSuccess(null)} /> : null}
+      {importProgress ? <ImportProgressBanner progress={importProgress} /> : null}
 
       {importConflicts?.length ? (
         <LeadImportConflictModal
@@ -2515,6 +2606,7 @@ export function StudentMasterWorkbench({ role, fullAccess = false }: { role: App
               fresh: importFresh,
               actions: importConflictActions,
               parseErrors: importParseErrors,
+              extraNote: importExtraNoteRef.current,
             })
           }
         />
@@ -2684,7 +2776,11 @@ export function StudentMasterWorkbench({ role, fullAccess = false }: { role: App
                   onClick={() => importFileRef.current?.click()}
                 >
                   <Upload className="mr-1 h-4 w-4 shrink-0" />
-                  {importing ? "Importing…" : "Import"}
+                  {importing
+                    ? importProgress
+                      ? `Uploaded ${importProgress.created.toLocaleString()}/${Math.max(importProgress.total, 1).toLocaleString()}`
+                      : "Importing…"
+                    : "Import"}
                 </Button>
               ) : null}
               <Button
