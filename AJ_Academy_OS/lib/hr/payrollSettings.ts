@@ -119,7 +119,7 @@ export async function createPayrollSettingsVersion(
       company_logo_url: input.companyLogoUrl ?? null,
       currency: input.currency || "INR",
       period_start_day: input.periodStartDay ?? 1,
-      salary_payment_day: input.salaryPaymentDay ?? 1,
+      salary_payment_day: input.salaryPaymentDay ?? 5,
       salary_day_method: input.salaryDayMethod,
       configured_payroll_days: input.configuredPayrollDays ?? null,
       rounding_method: input.roundingMethod ?? "nearest_rupee",

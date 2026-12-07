@@ -2,9 +2,23 @@ import { NextResponse } from "next/server";
 import { requireAdminApiSession } from "@/lib/security";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { writeAuditLog } from "@/lib/hr/auditLog";
-import { monthBounds, runPayrollCalculation } from "@/lib/hr/payrollEngine";
+import { attendanceAsOfDate, monthBounds, runPayrollCalculation } from "@/lib/hr/payrollEngine";
+import { resolvePayrollSettingsForDate } from "@/lib/hr/payrollSettings";
 
 export const dynamic = "force-dynamic";
+
+async function resolveBounds(admin: ReturnType<typeof createAdminClient>, year: number, month: number) {
+  const calendarEnd = monthBounds(year, month, 1).periodEnd;
+  const settings = await resolvePayrollSettingsForDate(admin, calendarEnd).catch(() => null);
+  const bounds = monthBounds(year, month, settings?.period_start_day ?? 1);
+  return {
+    bounds,
+    settings,
+    asOfDate: attendanceAsOfDate(bounds.periodEnd),
+    salaryPaymentDay: settings?.salary_payment_day ?? 1,
+    periodStartDay: settings?.period_start_day ?? 1,
+  };
+}
 
 // GET /api/hr/payroll/calculate?year=&month= — list period + items
 export async function GET(request: Request) {
@@ -16,6 +30,13 @@ export async function GET(request: Request) {
   const year = Number(url.searchParams.get("year")) || now.getFullYear();
   const month = Number(url.searchParams.get("month")) || now.getMonth() + 1;
   const admin = createAdminClient();
+  const resolved = await resolveBounds(admin, year, month).catch(() => ({
+    bounds: monthBounds(year, month, 1),
+    settings: null,
+    asOfDate: attendanceAsOfDate(monthBounds(year, month, 1).periodEnd),
+    salaryPaymentDay: 1,
+    periodStartDay: 1,
+  }));
 
   const { data: period, error } = await admin
     .from("payroll_periods")
@@ -31,7 +52,10 @@ export async function GET(request: Request) {
         month,
         period: null,
         items: [],
-        bounds: monthBounds(year, month),
+        bounds: resolved.bounds,
+        asOfDate: resolved.asOfDate,
+        salaryPaymentDay: resolved.salaryPaymentDay,
+        periodStartDay: resolved.periodStartDay,
         migrationRequired: "hr_payroll_07_payroll_engine.sql",
       });
     }
@@ -85,7 +109,17 @@ export async function GET(request: Request) {
     month,
     period,
     items,
-    bounds: monthBounds(year, month),
+    bounds: period
+      ? {
+          year,
+          month,
+          periodStart: period.period_start as string,
+          periodEnd: period.period_end as string,
+        }
+      : resolved.bounds,
+    asOfDate: resolved.asOfDate,
+    salaryPaymentDay: resolved.salaryPaymentDay,
+    periodStartDay: resolved.periodStartDay,
   });
 }
 

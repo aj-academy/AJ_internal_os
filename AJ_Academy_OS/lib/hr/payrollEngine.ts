@@ -33,11 +33,39 @@ export const PAYROLL_CALCULATION_VERSION = 1;
 
 export type PeriodBounds = { year: number; month: number; periodStart: string; periodEnd: string };
 
-export function monthBounds(year: number, month: number): PeriodBounds {
-  const periodStart = `${year}-${String(month).padStart(2, "0")}-01`;
-  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const periodEnd = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/**
+ * Attendance / pay period for a labeled payroll month.
+ * - periodStartDay <= 1: calendar month (1 → last day)
+ * - periodStartDay > 1: cycle starting on that day of the labeled month through
+ *   (day − 1) of the next month (e.g. day 5 → Dec 5 … Jan 4 for December)
+ */
+export function monthBounds(year: number, month: number, periodStartDay = 1): PeriodBounds {
+  const startDay = Math.min(28, Math.max(1, Number(periodStartDay) || 1));
+  if (startDay <= 1) {
+    const periodStart = `${year}-${pad2(month)}-01`;
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const periodEnd = `${year}-${pad2(month)}-${pad2(lastDay)}`;
+    return { year, month, periodStart, periodEnd };
+  }
+
+  const periodStart = `${year}-${pad2(month)}-${pad2(startDay)}`;
+  let endYear = year;
+  let endMonth = month + 1;
+  if (endMonth > 12) {
+    endMonth = 1;
+    endYear += 1;
+  }
+  const periodEnd = `${endYear}-${pad2(endMonth)}-${pad2(startDay - 1)}`;
   return { year, month, periodStart, periodEnd };
+}
+
+/** Cap open periods so days after "today" are not treated as absent. */
+export function attendanceAsOfDate(periodEnd: string, todayIso = new Date().toISOString().slice(0, 10)): string {
+  return todayIso < periodEnd ? todayIso : periodEnd;
 }
 
 function eachDate(startIso: string, endIso: string): string[] {
@@ -53,6 +81,10 @@ function eachDate(startIso: string, endIso: string): string[] {
 
 export type AttendanceTotals = {
   calendarDays: number;
+  /** Full labeled period length (including future / pre-join days). */
+  fullPeriodCalendarDays: number;
+  /** False when calculating before period end (future days excluded from LOP). */
+  periodComplete: boolean;
   workingDays: number;
   weeklyOffs: number;
   holidays: number;
@@ -131,7 +163,22 @@ export async function buildAttendanceTotalsForEmployee(
   periodStart: string,
   periodEnd: string,
   policy: AttendancePolicy,
+  options?: {
+    /** Do not treat dates after this as absent (open/current month). */
+    asOfDate?: string;
+    /** Employee joined_at (YYYY-MM-DD); days before this are not LOP. */
+    joinedOn?: string | null;
+    /** Salary structure effective_from; days before this are not LOP. */
+    structureFrom?: string | null;
+  },
 ): Promise<{ totals: AttendanceTotals; dayDetails: Record<string, unknown>[] }> {
+  const asOf = options?.asOfDate && options.asOfDate < periodEnd ? options.asOfDate : periodEnd;
+  const joinedOn = options?.joinedOn && /^\d{4}-\d{2}-\d{2}/.test(options.joinedOn)
+    ? options.joinedOn.slice(0, 10)
+    : null;
+  const structureFrom = options?.structureFrom && /^\d{4}-\d{2}-\d{2}/.test(options.structureFrom)
+    ? options.structureFrom.slice(0, 10)
+    : null;
   const dates = eachDate(periodStart, periodEnd);
   const [{ data: records }, { data: holidays }, { data: leaves }] = await Promise.all([
     admin
@@ -180,7 +227,9 @@ export async function buildAttendanceTotalsForEmployee(
   }
 
   const totals: AttendanceTotals = {
-    calendarDays: dates.length,
+    calendarDays: 0,
+    fullPeriodCalendarDays: dates.length,
+    periodComplete: asOf >= periodEnd,
     workingDays: 0,
     weeklyOffs: 0,
     holidays: 0,
@@ -198,6 +247,29 @@ export async function buildAttendanceTotalsForEmployee(
   const dayDetails: Record<string, unknown>[] = [];
 
   for (const date of dates) {
+    // Future days in an open month must not become LOP / absent.
+    if (date > asOf) {
+      dayDetails.push({ date, status: "future", flags: ["not_yet_elapsed"], workingMinutes: 0, needsReview: false });
+      continue;
+    }
+    // Days before joining or before the active salary structure are outside pay eligibility.
+    if (joinedOn && date < joinedOn) {
+      dayDetails.push({ date, status: "not_employed", flags: ["before_join"], workingMinutes: 0, needsReview: false });
+      continue;
+    }
+    if (structureFrom && date < structureFrom) {
+      dayDetails.push({
+        date,
+        status: "before_structure",
+        flags: ["before_salary_structure"],
+        workingMinutes: 0,
+        needsReview: false,
+      });
+      continue;
+    }
+
+    totals.calendarDays += 1;
+
     const isHoliday = holidaySet.has(date);
     const weeklyOff = isWeeklyOffDay(date, policy.weeklyOffDays);
     const leave = leaveByDate.get(date) ?? null;
@@ -340,7 +412,7 @@ export function calculateEmployeePayroll(args: {
     payable = 0;
   }
 
-  const basic = Number(structure.basic_salary) || 0;
+  const rawBasic = Number(structure.basic_salary) || 0;
   const hra = Number(structure.hra) || 0;
   const allowances =
     Number(structure.special_allowance || 0) +
@@ -349,8 +421,11 @@ export function calculateEmployeePayroll(args: {
     Number(structure.other_allowances || 0);
   const incentive = Number(structure.incentive) || 0;
   const fixedDed = Number(structure.fixed_deductions) || 0;
+  const componentSum = rawBasic + hra + allowances + incentive;
   const monthlyGross =
-    Number(structure.monthly_gross) || basic + hra + allowances + incentive;
+    Number(structure.monthly_gross) || componentSum;
+  // If only monthly_gross was filled (components left at 0), treat gross as basic so earnings are not ₹0.
+  const basic = rawBasic > 0 || componentSum > 0 ? rawBasic : monthlyGross;
 
   let earnedBasic = 0;
   let earnedHra = 0;
@@ -358,22 +433,36 @@ export function calculateEmployeePayroll(args: {
   let earnedIncentive = 0;
   let lossOfPay = 0;
   let absenceDeduction = 0;
+  /** When true, earnings are already reduced for unpaid days — do not subtract LOP again. */
+  let earningsAlreadyProRated = false;
 
   if (structure.salary_type === "daily") {
     const rate = Number(structure.daily_rate) || monthlyGross;
     earnedBasic = roundMoney(rate * payable, settings.rounding_method);
+    earningsAlreadyProRated = true;
+    lossOfPay = roundMoney(Math.max(0, rate * unpaidAndAbsent), settings.rounding_method);
   } else if (structure.salary_type === "hourly") {
     const rate = Number(structure.hourly_rate) || 0;
     const hours = (attendance.presentDays + attendance.halfDays) * (policy.minFullDayMinutes / 60);
     earnedBasic = roundMoney(rate * hours, settings.rounding_method);
+    earningsAlreadyProRated = true;
+    lossOfPay = 0;
   } else {
-    // monthly / stipend / consultant / commission — pro-rate components
-    earnedBasic = roundMoney(proRate(basic, payable, divisor), settings.rounding_method);
-    earnedHra = roundMoney(proRate(hra, payable, divisor), settings.rounding_method);
-    earnedAllowances = roundMoney(proRate(allowances, payable, divisor), settings.rounding_method);
-    earnedIncentive = roundMoney(proRate(incentive, payable, divisor), settings.rounding_method);
+    // Monthly / stipend / consultant / commission
+    // Eligible-day fraction covers: open months (don't pay full early), mid-month joiners,
+    // and structures that start mid-period. LOP is only for unpaid/absent days inside eligibility.
+    // Never pro-rate by payable AND also subtract LOP — that produced negative nets.
+    const fullDays = Math.max(1, attendance.fullPeriodCalendarDays || divisor);
+    const elapsedDays = Math.max(0, attendance.calendarDays);
+    const eligibleFraction = Math.min(1, elapsedDays / fullDays);
+
+    earnedBasic = roundMoney(basic * eligibleFraction, settings.rounding_method);
+    earnedHra = roundMoney(hra * eligibleFraction, settings.rounding_method);
+    earnedAllowances = roundMoney(allowances * eligibleFraction, settings.rounding_method);
+    earnedIncentive = roundMoney(incentive * eligibleFraction, settings.rounding_method);
     lossOfPay = roundMoney(proRate(monthlyGross, unpaidAndAbsent, divisor), settings.rounding_method);
     absenceDeduction = 0; // included in LOP
+    earningsAlreadyProRated = false;
   }
 
   // Approved one-time adjustments (Phase 9) — pending adjustments never apply
@@ -408,8 +497,10 @@ export function calculateEmployeePayroll(args: {
     adjReimb +
     adjArrears +
     adjOtherEarn;
+  // If earnings were already reduced by payable days, LOP is informational only (avoid double penalty).
+  const lopInDeductions = earningsAlreadyProRated ? 0 : lossOfPay;
   const totalDeductions =
-    lossOfPay +
+    lopInDeductions +
     absenceDeduction +
     fixedDed +
     statutory +
@@ -565,13 +656,17 @@ export async function runPayrollCalculation(
     totalNet: number;
   };
 }> {
-  const bounds = monthBounds(year, month);
-  const settings = await resolvePayrollSettingsForDate(admin, bounds.periodEnd);
+  // Resolve settings using calendar month end first, then rebuild bounds with period_start_day
+  // (e.g. salary cycle starting on the 5th when you calculate/pay on the 5th).
+  const calendarBounds = monthBounds(year, month, 1);
+  const settings = await resolvePayrollSettingsForDate(admin, calendarBounds.periodEnd);
   if (!settings) {
     throw new Error(
       "No payroll settings found for this period. Run hr_payroll_06_payroll_settings.sql and configure Payroll Settings.",
     );
   }
+  const bounds = monthBounds(year, month, settings.period_start_day ?? 1);
+  const asOfDate = attendanceAsOfDate(bounds.periodEnd);
 
   const { policy, row: policyRow } = await resolveAttendancePolicyForDate(admin, bounds.periodEnd);
 
@@ -613,6 +708,8 @@ export async function runPayrollCalculation(
     await admin
       .from("payroll_periods")
       .update({
+        period_start: bounds.periodStart,
+        period_end: bounds.periodEnd,
         payroll_settings_id: settings.id,
         attendance_policy_id: policyRow?.id ?? null,
         settings_snapshot: settings,
@@ -647,10 +744,28 @@ export async function runPayrollCalculation(
     .eq("status", "active");
   if (empErr) throw new Error(empErr.message);
 
+  const employeeIds = (employees ?? []).map((e) => e.id);
+  const joinedByEmployee = new Map<string, string | null>();
+  if (employeeIds.length) {
+    const { data: detailRows } = await admin
+      .from("employee_profile_details")
+      .select("profile_id, joined_at")
+      .in("profile_id", employeeIds);
+    for (const row of detailRows ?? []) {
+      const joined = (row as { joined_at?: string | null }).joined_at;
+      joinedByEmployee.set(
+        String((row as { profile_id: string }).profile_id),
+        joined ? String(joined).slice(0, 10) : null,
+      );
+    }
+  }
+
   const results: EmployeeCalcResult[] = [];
 
   for (const emp of employees ?? []) {
-    const structure = await resolveSalaryStructureForDate(admin, emp.id, bounds.periodEnd);
+    // Resolve structure on period end (or as-of for open months) so effective_from dates apply correctly.
+    const structureDate = asOfDate < bounds.periodEnd ? asOfDate : bounds.periodEnd;
+    const structure = await resolveSalaryStructureForDate(admin, emp.id, structureDate);
     // Freelancers only enter payroll when they have an active salary structure.
     if ((emp as { role?: string }).role === "freelancer" && !structure) {
       continue;
@@ -661,6 +776,11 @@ export async function runPayrollCalculation(
       bounds.periodStart,
       bounds.periodEnd,
       policy,
+      {
+        asOfDate,
+        joinedOn: joinedByEmployee.get(emp.id) ?? null,
+        structureFrom: structure?.effective_from ?? null,
+      },
     );
     const empAdj = summarizeApprovedAdjustments(adjustmentsByEmployee.get(emp.id) ?? []);
     const calc = calculateEmployeePayroll({

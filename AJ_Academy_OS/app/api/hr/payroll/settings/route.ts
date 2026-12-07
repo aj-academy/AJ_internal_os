@@ -58,7 +58,7 @@ export async function POST(request: Request) {
     companyLogoUrl: typeof body.companyLogoUrl === "string" ? body.companyLogoUrl : null,
     currency: typeof body.currency === "string" ? body.currency : "INR",
     periodStartDay: Number(body.periodStartDay) || 1,
-    salaryPaymentDay: Number(body.salaryPaymentDay) || 1,
+    salaryPaymentDay: Number(body.salaryPaymentDay) || 5,
     salaryDayMethod: (body.salaryDayMethod as SalaryDayMethod) || "fixed_30",
     configuredPayrollDays:
       body.configuredPayrollDays == null || body.configuredPayrollDays === ""

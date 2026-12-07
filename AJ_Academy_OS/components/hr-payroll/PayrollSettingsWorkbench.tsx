@@ -23,7 +23,11 @@ type Settings = {
   statutory_enabled: boolean;
   statutory_label: string;
   payslip_number_prefix: string;
+  period_start_day: number;
   salary_payment_day: number;
+  attendance_cutoff_day: number;
+  leave_cutoff_day: number;
+  adjustment_cutoff_day: number;
 };
 
 const inputClass = "h-9 rounded-lg border border-[#e8dcc8] bg-white px-2 text-sm text-[#3d3428]";
@@ -46,7 +50,11 @@ export function PayrollSettingsWorkbench() {
     salaryDayMethod: "fixed_30",
     configuredPayrollDays: "" as number | "",
     roundingMethod: "nearest_rupee",
-    salaryPaymentDay: 1,
+    periodStartDay: 1,
+    salaryPaymentDay: 5,
+    attendanceCutoffDay: 0,
+    leaveCutoffDay: 0,
+    adjustmentCutoffDay: 0,
     requireAttendanceReviewClearance: true,
     autoReleasePayslipsOnLock: false,
     notifyEmployeesOnRelease: true,
@@ -76,7 +84,11 @@ export function PayrollSettingsWorkbench() {
           salaryDayMethod: a.salary_day_method || "fixed_30",
           configuredPayrollDays: a.configured_payroll_days ?? "",
           roundingMethod: a.rounding_method || "nearest_rupee",
-          salaryPaymentDay: a.salary_payment_day || 1,
+          periodStartDay: a.period_start_day || 1,
+          salaryPaymentDay: a.salary_payment_day || 5,
+          attendanceCutoffDay: a.attendance_cutoff_day ?? 0,
+          leaveCutoffDay: a.leave_cutoff_day ?? 0,
+          adjustmentCutoffDay: a.adjustment_cutoff_day ?? 0,
           requireAttendanceReviewClearance: a.require_attendance_review_clearance !== false,
           autoReleasePayslipsOnLock: !!a.auto_release_payslips_on_lock,
           notifyEmployeesOnRelease: a.notify_employees_on_release !== false,
@@ -154,6 +166,14 @@ export function PayrollSettingsWorkbench() {
             <div>
               <span className="text-muted-foreground">Salary days:</span>{" "}
               {active.salary_day_method.replace(/_/g, " ")}
+            </div>
+            <div>
+              <span className="text-muted-foreground">Period starts on day:</span>{" "}
+              {active.period_start_day || 1}
+            </div>
+            <div>
+              <span className="text-muted-foreground">Salary payment day:</span>{" "}
+              {active.salary_payment_day || 5}
             </div>
             <div>
               <span className="text-muted-foreground">Statutory:</span>{" "}
@@ -253,6 +273,20 @@ export function PayrollSettingsWorkbench() {
             </select>
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+            Salary structure / period start day
+            <input
+              type="number"
+              min={1}
+              max={28}
+              className={inputClass}
+              value={form.periodStartDay}
+              onChange={(e) => setForm({ ...form, periodStartDay: Number(e.target.value) || 1 })}
+            />
+            <span className="font-normal text-[11px] text-muted-foreground">
+              1 = calendar month (1st–last). 5 = cycle from the 5th of the labeled month to the 4th of next month.
+            </span>
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
             Salary payment day
             <input
               type="number"
@@ -260,7 +294,43 @@ export function PayrollSettingsWorkbench() {
               max={28}
               className={inputClass}
               value={form.salaryPaymentDay}
-              onChange={(e) => setForm({ ...form, salaryPaymentDay: Number(e.target.value) })}
+              onChange={(e) => setForm({ ...form, salaryPaymentDay: Number(e.target.value) || 5 })}
+            />
+            <span className="font-normal text-[11px] text-muted-foreground">
+              Day of month you calculate and pay salary (e.g. 5).
+            </span>
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+            Attendance cut-off day (0 = period end)
+            <input
+              type="number"
+              min={0}
+              max={28}
+              className={inputClass}
+              value={form.attendanceCutoffDay}
+              onChange={(e) => setForm({ ...form, attendanceCutoffDay: Number(e.target.value) || 0 })}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+            Leave cut-off day (0 = period end)
+            <input
+              type="number"
+              min={0}
+              max={28}
+              className={inputClass}
+              value={form.leaveCutoffDay}
+              onChange={(e) => setForm({ ...form, leaveCutoffDay: Number(e.target.value) || 0 })}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+            Adjustment cut-off day (0 = period end)
+            <input
+              type="number"
+              min={0}
+              max={28}
+              className={inputClass}
+              value={form.adjustmentCutoffDay}
+              onChange={(e) => setForm({ ...form, adjustmentCutoffDay: Number(e.target.value) || 0 })}
             />
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">

@@ -113,6 +113,7 @@ HR, Attendance & Payroll module (run in order, after attendance_module.sql + sch
     - employee_salary_structures (effective-dated) + UAN/ESI columns on employee_profile_details.
 17) hr_payroll_06_payroll_settings.sql
     - payroll_settings (effective-dated company branding + salary-day method).
+    - period_start_day (salary cycle / structure period start) + salary_payment_day (e.g. pay on 5th).
     - Statutory deductions default OFF / not_verified.
 18) hr_payroll_07_payroll_engine.sql
     - payroll_periods + payroll_items (calculation storage with input snapshots).

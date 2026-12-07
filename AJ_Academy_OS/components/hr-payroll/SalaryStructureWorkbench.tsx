@@ -48,10 +48,15 @@ function inr(amount: number): string {
 
 const inputClass = "h-9 rounded-lg border border-[#e8dcc8] bg-white px-2 text-sm text-[#3d3428]";
 
+function firstOfCurrentMonthIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+}
+
 const emptyForm = {
   salaryType: "monthly",
   payrollStatus: "active",
-  effectiveFrom: new Date().toISOString().slice(0, 10),
+  effectiveFrom: firstOfCurrentMonthIso(),
   monthlyGross: 0,
   annualCtc: "" as number | "",
   basicSalary: 0,
@@ -270,13 +275,17 @@ export function SalaryStructureWorkbench() {
           </CardHeader>
           <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
-              Effective from
+              Salary structure start date
               <input
                 type="date"
                 className={inputClass}
                 value={form.effectiveFrom}
                 onChange={(e) => set("effectiveFrom", e.target.value)}
               />
+              <span className="font-normal text-[11px] text-muted-foreground">
+                Must cover the payroll period (usually the 1st of the month or the employee join date). Structures
+                starting after the period end will block payroll with “No active salary structure”.
+              </span>
             </label>
             <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
               Salary type

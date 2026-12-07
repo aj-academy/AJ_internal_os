@@ -233,6 +233,9 @@ export function PayrollCalculateWorkbench() {
   const [period, setPeriod] = useState<Period | null>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [bounds, setBounds] = useState<{ periodStart: string; periodEnd: string } | null>(null);
+  const [asOfDate, setAsOfDate] = useState<string | null>(null);
+  const [salaryPaymentDay, setSalaryPaymentDay] = useState(5);
+  const [periodStartDay, setPeriodStartDay] = useState(1);
   const [migrationRequired, setMigrationRequired] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState(false);
@@ -256,6 +259,9 @@ export function PayrollCalculateWorkbench() {
       setPeriod(json.period);
       setItems(json.items ?? []);
       setBounds(json.bounds);
+      setAsOfDate(json.asOfDate ?? null);
+      setSalaryPaymentDay(Number(json.salaryPaymentDay) || 5);
+      setPeriodStartDay(Number(json.periodStartDay) || 1);
       setMigrationRequired(json.migrationRequired ?? null);
       // Fetch previous month for comparison
       const prevMonth = month === 1 ? 12 : month - 1;
@@ -435,9 +441,18 @@ export function PayrollCalculateWorkbench() {
           {bounds ? (
             <p className="mt-2 text-xs text-muted-foreground">
               Period: {bounds.periodStart} → {bounds.periodEnd}
-              {isLocked ? " · 🔒 Locked — recalculation blocked" : ""}
+              {` · Cycle start day ${periodStartDay} · Pay/calculate day ${salaryPaymentDay}`}
+              {isLocked ? " · Locked — recalculation blocked" : ""}
               {period?.reopen_reason ? ` · Last reopen: ${period.reopen_reason}` : ""}
             </p>
+          ) : null}
+          {bounds && asOfDate && asOfDate < bounds.periodEnd ? (
+            <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+              This period is still open — attendance is counted only through {asOfDate}, so future days are not
+              treated as absent. For the day-{salaryPaymentDay} pay cycle, calculate the completed prior month for
+              final payroll. Publish a salary structure start date covering this period for any employee still
+              showing “No active salary structure”.
+            </div>
           ) : null}
         </CardContent>
       </Card>
