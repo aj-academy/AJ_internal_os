@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { beforeEach, describe, test } from "node:test";
 import { setCrmSnapshotReaderForTests } from "./crm";
 import {
@@ -153,5 +156,83 @@ describe("GURU Command Centre", () => {
     assert.equal(commandCentreBootstrap().live_writes, false);
     assert.equal(commandCentreBootstrap().outbound_communication, false);
     assert.equal(commandCentreBootstrap().workflow_execution, false);
+  });
+
+  test("concurrent approvals create only one dry-run execution", async () => {
+    const submitted = await submitCommand({
+      command: "Draft a WhatsApp follow-up for a new website enquiry.",
+      actorId: "admin",
+    });
+    assert.equal(submitted.ok, true);
+    if (!submitted.ok) return;
+    const actionId = submitted.turn.actions[0].id;
+
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        decideCommandAction({
+          actionId,
+          decision: "approve",
+          actorId: "admin",
+        }),
+      ),
+    );
+
+    assert.equal(results.every((result) => result.ok), true);
+    const turn = results.find((result) => result.ok)?.turn;
+    assert.ok(turn);
+    assert.equal(turn.executions.length, 1);
+    assert.equal(turn.actions[0].status, "executed");
+    assert.equal(
+      turn.messages.filter((message) => message.role === "system" && /dry-run/i.test(message.content)).length,
+      1,
+    );
+    assert.equal(turn.executions[0].live_writes, false);
+    assert.equal(turn.executions[0].outbound_communication, false);
+    assert.equal(turn.executions[0].workflow_triggered, false);
+  });
+
+  test("repeating the same approval is idempotent", async () => {
+    const submitted = await submitCommand({
+      command: "Prepare a website lead generation request for this week's counselling campaign.",
+      actorId: "admin",
+    });
+    assert.equal(submitted.ok, true);
+    if (!submitted.ok) return;
+    const actionId = submitted.turn.actions[0].id;
+    const first = await decideCommandAction({ actionId, decision: "approve", actorId: "admin" });
+    const second = await decideCommandAction({ actionId, decision: "approve", actorId: "admin" });
+    assert.equal(first.ok, true);
+    assert.equal(second.ok, true);
+    if (!first.ok || !second.ok) return;
+    assert.equal(second.turn.executions.length, 1);
+    assert.equal(second.turn.actions[0].status, "executed");
+  });
+
+  test("a conflicting decision after approval is rejected", async () => {
+    const submitted = await submitCommand({
+      command: "Draft an email introducing AJ Academy courses to a new lead.",
+      actorId: "admin",
+    });
+    assert.equal(submitted.ok, true);
+    if (!submitted.ok) return;
+    const actionId = submitted.turn.actions[0].id;
+    const approved = await decideCommandAction({ actionId, decision: "approve", actorId: "admin" });
+    assert.equal(approved.ok, true);
+    const rejected = await decideCommandAction({ actionId, decision: "reject", actorId: "admin" });
+    assert.equal(rejected.ok, false);
+    if (rejected.ok) return;
+    assert.equal(rejected.status, 409);
+  });
+
+  test("SQL restricts action and execution writes to service_role", () => {
+    const sqlPath = join(dirname(fileURLToPath(import.meta.url)), "../../../../AJ_Academy_SB/aj_guru_command_centre_schema.sql");
+    const sql = readFileSync(sqlPath, "utf8");
+    assert.match(sql, /grant select on table public\.aj_guru_command_actions to authenticated;/);
+    assert.match(sql, /grant select on table public\.aj_guru_command_executions to authenticated;/);
+    assert.doesNotMatch(sql, /grant select, insert, update on table public\.aj_guru_command_actions to authenticated;/);
+    assert.match(sql, /revoke all on function public\.aj_guru_command_decide_action\(uuid, text, uuid, jsonb\) from public, anon, authenticated;/);
+    assert.match(sql, /grant execute on function public\.aj_guru_command_decide_action\(uuid, text, uuid, jsonb\) to service_role;/);
+    assert.match(sql, /aj_guru_command_executions_action_id_key unique \(action_id\)/);
+    assert.match(sql, /for update;/);
   });
 });

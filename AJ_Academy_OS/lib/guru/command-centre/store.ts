@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { isValidUuid } from "@/lib/security/validate";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type {
   GuruCommandAction,
   GuruCommandCapability,
+  GuruCommandDecision,
   GuruCommandExecution,
   GuruCommandMessage,
   GuruCommandRisk,
@@ -50,10 +52,27 @@ export type CommandCentreStore = {
     createdBy: string | null;
   }): Promise<GuruCommandExecution>;
   listExecutions(sessionId: string): Promise<GuruCommandExecution[]>;
+  decideAction(input: {
+    actionId: string;
+    decision: GuruCommandDecision;
+    actorId: string | null;
+    result: Record<string, unknown>;
+  }): Promise<
+    | { ok: true; sessionId: string; idempotent: boolean }
+    | { ok: false; status: number; error: string }
+  >;
 };
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+function decisionMessage(decision: GuruCommandDecision): string {
+  if (decision === "approve") {
+    return "Mock result: action approved and recorded as a dry-run. No CRM write, WhatsApp, email, social post, or n8n workflow was executed.";
+  }
+  if (decision === "reject") return "Action rejected. Nothing was executed.";
+  return "Action cancelled. Nothing was executed.";
 }
 
 function createMemoryStore(): CommandCentreStore {
@@ -61,6 +80,25 @@ function createMemoryStore(): CommandCentreStore {
   const messages = new Map<string, GuruCommandMessage[]>();
   const actions = new Map<string, GuruCommandAction>();
   const executions = new Map<string, GuruCommandExecution[]>();
+  const actionLocks = new Map<string, Promise<void>>();
+
+  async function withActionLock<T>(actionId: string, work: () => Promise<T>): Promise<T> {
+    const previous = actionLocks.get(actionId) ?? Promise.resolve();
+    let release: () => void = () => undefined;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    actionLocks.set(
+      actionId,
+      previous.then(() => current),
+    );
+    await previous;
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  }
 
   return {
     async listSessions() {
@@ -141,6 +179,12 @@ function createMemoryStore(): CommandCentreStore {
       return action;
     },
     async createExecution(input) {
+      if (input.actionId) {
+        const existing = [...executions.values()]
+          .flat()
+          .find((row) => row.action_id === input.actionId);
+        if (existing) return existing;
+      }
       const execution: GuruCommandExecution = {
         id: randomUUID(),
         session_id: input.sessionId,
@@ -162,6 +206,67 @@ function createMemoryStore(): CommandCentreStore {
     },
     async listExecutions(sessionId) {
       return [...(executions.get(sessionId) ?? [])];
+    },
+    async decideAction(input) {
+      return withActionLock(input.actionId, async () => {
+        const action = actions.get(input.actionId);
+        if (!action) return { ok: false, status: 404, error: "Proposed action not found." };
+
+        const sameDecision =
+          (input.decision === "approve" && (action.status === "approved" || action.status === "executed")) ||
+          (input.decision === "reject" && action.status === "rejected") ||
+          (input.decision === "cancel" && action.status === "cancelled");
+
+        if (sameDecision) {
+          if (input.decision === "approve") {
+            await this.createExecution({
+              sessionId: action.session_id,
+              actionId: action.id,
+              status: "completed",
+              mocked: true,
+              result: input.result,
+              safeError: null,
+              createdBy: input.actorId,
+            });
+            action.status = "executed";
+          }
+          return { ok: true, sessionId: action.session_id, idempotent: true };
+        }
+
+        if (action.status !== "proposed") {
+          return { ok: false, status: 409, error: "This action is no longer waiting for a decision." };
+        }
+        if (input.decision === "approve" && !action.requires_approval) {
+          return { ok: false, status: 409, error: "This action does not require approval." };
+        }
+
+        action.status = input.decision === "approve" ? "executed" : input.decision === "reject" ? "rejected" : "cancelled";
+        action.decided_by = input.actorId;
+        action.decided_at = nowIso();
+
+        await this.addMessage({
+          sessionId: action.session_id,
+          role: "system",
+          content: decisionMessage(input.decision),
+          capability: action.capability,
+          mocked: true,
+          provider: "mock",
+        });
+
+        if (input.decision === "approve") {
+          await this.createExecution({
+            sessionId: action.session_id,
+            actionId: action.id,
+            status: "completed",
+            mocked: true,
+            result: input.result,
+            safeError: null,
+            createdBy: input.actorId,
+          });
+        }
+
+        return { ok: true, sessionId: action.session_id, idempotent: false };
+      });
     },
   };
 }
@@ -362,6 +467,16 @@ function createSupabaseStore(): CommandCentreStore {
         })
         .select("*")
         .single();
+      if (error && input.actionId && /duplicate|unique/i.test(error.message ?? "")) {
+        const existing = await admin
+          .from("aj_guru_command_executions")
+          .select("*")
+          .eq("action_id", input.actionId)
+          .eq("brand", "aj")
+          .maybeSingle();
+        await assertOk(existing.error, "Could not load execution record.");
+        if (existing.data) return asExecution(existing.data as Record<string, unknown>);
+      }
       await assertOk(error, "Could not store execution record.");
       return asExecution(data as Record<string, unknown>);
     },
@@ -374,6 +489,29 @@ function createSupabaseStore(): CommandCentreStore {
         .order("created_at", { ascending: false });
       await assertOk(error, "Could not load execution records.");
       return (data ?? []).map((row) => asExecution(row as Record<string, unknown>));
+    },
+    async decideAction(input) {
+      const actorId = input.actorId && isValidUuid(input.actorId) ? input.actorId : null;
+      const { data, error } = await admin.rpc("aj_guru_command_decide_action", {
+        p_action_id: input.actionId,
+        p_decision: input.decision,
+        p_actor_id: actorId,
+        p_result: input.result,
+      });
+      await assertOk(error, "Could not record the decision.");
+      const payload = (data ?? {}) as Record<string, unknown>;
+      if (payload.ok !== true) {
+        return {
+          ok: false,
+          status: typeof payload.status === "number" ? payload.status : 409,
+          error: typeof payload.error === "string" ? payload.error : "Could not record the decision.",
+        };
+      }
+      return {
+        ok: true,
+        sessionId: String(payload.session_id ?? ""),
+        idempotent: payload.idempotent === true,
+      };
     },
   };
 }

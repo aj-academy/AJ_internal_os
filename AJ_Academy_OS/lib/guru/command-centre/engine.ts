@@ -175,62 +175,16 @@ export async function decideCommandAction(input: {
   const store = getCommandCentreStore();
   const action = await store.getAction(actionId);
   if (!action) return { ok: false, status: 404, error: "Proposed action not found." };
-  if (action.status !== "proposed") {
-    return { ok: false, status: 409, error: "This action is no longer waiting for a decision." };
-  }
 
-  const decidedAt = new Date().toISOString();
-  if (decision === "reject" || decision === "cancel") {
-    await store.updateAction(actionId, {
-      status: decision === "reject" ? "rejected" : "cancelled",
-      decided_by: input.actorId,
-      decided_at: decidedAt,
-    });
-    await store.addMessage({
-      sessionId: action.session_id,
-      role: "system",
-      content: decision === "reject" ? "Action rejected. Nothing was executed." : "Action cancelled. Nothing was executed.",
-      capability: action.capability,
-      mocked: true,
-      provider: "mock",
-    });
-    const turn = await loadCommandCentreSession(action.session_id);
-    if (!turn) return { ok: false, status: 500, error: "Command session could not be reloaded." };
-    return { ok: true, turn };
-  }
-
-  if (!action.requires_approval) {
-    return { ok: false, status: 409, error: "This action does not require approval." };
-  }
-
-  await store.updateAction(actionId, {
-    status: "approved",
-    decided_by: input.actorId,
-    decided_at: decidedAt,
+  const decided = await store.decideAction({
+    actionId,
+    decision,
+    actorId: input.actorId,
+    result: dryRunResult(action),
   });
+  if (!decided.ok) return decided;
 
-  const result = dryRunResult(action);
-  await store.createExecution({
-    sessionId: action.session_id,
-    actionId: action.id,
-    status: "completed",
-    mocked: true,
-    result,
-    safeError: null,
-    createdBy: input.actorId,
-  });
-  await store.updateAction(actionId, { status: "executed" });
-  await store.addMessage({
-    sessionId: action.session_id,
-    role: "system",
-    content:
-      "Mock result: action approved and recorded as a dry-run. No CRM write, WhatsApp, email, social post, or n8n workflow was executed.",
-    capability: action.capability,
-    mocked: true,
-    provider: "mock",
-  });
-
-  const turn = await loadCommandCentreSession(action.session_id);
+  const turn = await loadCommandCentreSession(decided.sessionId);
   if (!turn) return { ok: false, status: 500, error: "Command session could not be reloaded." };
   return { ok: true, turn };
 }

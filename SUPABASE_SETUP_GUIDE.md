@@ -521,10 +521,13 @@ Run **`aj_guru_command_centre_schema.sql`** after `aj_guru_knowledge_schema.sql`
 
 - Creates AJ-only command sessions, messages, proposed actions, approvals, and execution records
 - RLS: **active** `admin` / `super_admin`; Command Centre reads `aj_guru_knowledge_published` only
+- Action and execution writes are limited to the guarded server-side `service_role`
+- Approval decisions use `aj_guru_command_decide_action`, which is atomic, idempotent, and executable only by `service_role`
 - Provider calls stay disabled until OpenAI/Grok credentials are configured and `GURU_LIVE_PROVIDER_CALLS=true`
 - Human approval is required before external communication, CRM writes, or n8n workflow execution; this phase records dry-runs only
 - App: Admin sidebar **Company Resources → GURU AI – Command Centre** → `/admin/guru/command-center`
 - Local setup: `AJ_Academy_OS/docs/GURU_COMMAND_CENTRE.md`
+- Release candidate: `AJ_Academy_OS/docs/GURU_COMMAND_CENTRE_RELEASE_CANDIDATE.md`
 
 ### GURU AI integration settings (admin, AJ-only)
 

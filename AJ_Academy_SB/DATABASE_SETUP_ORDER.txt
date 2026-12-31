@@ -225,10 +225,12 @@ GURU AI Knowledge Base (AJ-only, additive)
 GURU AI Command Centre (AJ-only, additive)
   aj_guru_command_centre_schema.sql — command sessions, messages, proposed actions, approvals, and execution records.
   RLS for active admin/super_admin. Reads aj_guru_knowledge_published only. No BB tables.
+  Action and execution writes are service_role only. aj_guru_command_decide_action is atomic, idempotent, and executable only by service_role.
   Run after aj_guru_knowledge_schema.sql. Confirm a recoverable backup before applying to the live AJ project.
   Do not apply this SQL until production migration is explicitly approved.
   App: Admin → Company Resources → GURU AI – Command Centre (`/admin/guru/command-center`)
   Setup: AJ_Academy_OS/docs/GURU_COMMAND_CENTRE.md
+  Release candidate: AJ_Academy_OS/docs/GURU_COMMAND_CENTRE_RELEASE_CANDIDATE.md
   Provider calls stay disabled until credentials are configured. Live CRM writes and outbound messages stay off.
 
 GURU AI integration settings (AJ-only, additive)
