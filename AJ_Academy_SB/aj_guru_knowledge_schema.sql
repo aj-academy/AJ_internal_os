@@ -4,8 +4,8 @@
 -- Safe to re-run. Does NOT modify, drop, truncate, or alter any existing tables.
 -- Does NOT create BB tables or query BB data.
 -- Depends on: schema.sql (profiles, is_admin). Recommended after profiles helpers.
--- Review before running in a TEST Supabase project. Do not apply to production
--- until this feature is signed off.
+-- Confirm a recoverable backup before applying to the live AJ project.
+-- Re-running does not update or delete existing knowledge rows.
 --
 -- Application usage:
 --   Admin UI /admin/guru and /api/admin/guru — active admin + super_admin only.
@@ -185,3 +185,9 @@ comment on view public.aj_guru_knowledge_published is
 
 comment on function public.aj_guru_is_active_admin() is
   'True when the current user is an active admin or super_admin. Used by GURU Knowledge Base RLS.';
+
+-- Recovery (only after sign-off to undo; drops GURU knowledge data):
+--   drop view if exists public.aj_guru_knowledge_published;
+--   drop table if exists public.aj_guru_knowledge_entries;
+--   drop function if exists public.aj_guru_knowledge_before_write();
+--   drop function if exists public.aj_guru_is_active_admin();

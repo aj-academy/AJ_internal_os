@@ -2,18 +2,18 @@
 
 Admin module for maintaining AJ Academy knowledge entries. This phase does **not** connect an AI model, upload files, or read/write BB data.
 
-## Test environment setup
+## Database setup
 
-1. Open the **test** Supabase project (not production).
+1. Confirm the target is the AJ project `urgqnaxzeffgwfnlbixv` and that a recent recoverable backup exists.
 2. In the SQL Editor, run **`AJ_Academy_SB/aj_guru_knowledge_schema.sql`** after `schema.sql` (profiles + `is_admin()` helpers).
 3. Confirm tables/views exist: `aj_guru_knowledge_entries`, `aj_guru_knowledge_published`.
-4. Do **not** apply this SQL to production as part of this task.
+4. Do **not** apply this SQL until production migration is explicitly approved.
 
 The script is additive and safe to re-run. It creates AJ-only rows (`brand = 'aj'`), RLS for **active** `admin` / `super_admin` users, indexes, grants, a revision counter, and a published-only view for future retrieval.
 
 ## Open locally
 
-1. In `AJ_Academy_OS`, create `.env.local` with the **test** project `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` (see `SUPABASE_SETUP_GUIDE.md`).
+1. In `AJ_Academy_OS`, create `.env.local` with the AJ project `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` (see `SUPABASE_SETUP_GUIDE.md`).
 2. `npm install` then `npm run dev`.
 3. Sign in as an **active** admin or super-admin.
 4. Open **GURU AI – Knowledge Base** in the admin sidebar, or go to [http://localhost:3000/admin/guru](http://localhost:3000/admin/guru).
@@ -29,4 +29,4 @@ Inactive admins and non-admin roles are redirected or receive `403` from `/api/a
 
 ## Test verification
 
-Follow [GURU_TEST_VERIFICATION.md](./GURU_TEST_VERIFICATION.md). Confirm the Supabase project is a separate test project before applying SQL. Do not apply this migration to production.
+Follow [GURU_TEST_VERIFICATION.md](./GURU_TEST_VERIFICATION.md). Confirm a recoverable backup before applying SQL to the live AJ project.

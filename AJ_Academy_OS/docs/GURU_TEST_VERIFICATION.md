@@ -1,6 +1,6 @@
-# GURU Knowledge Base and Integrations — test verification
+# GURU Knowledge Base and Integrations — verification
 
-Use this runbook only on a **verified test** Supabase project. Do not apply SQL to production. Do not connect providers, send messages, or enable live automation.
+The live AJ project is `urgqnaxzeffgwfnlbixv`. Apply SQL only after a recoverable backup is confirmed and production migration is explicitly approved. Do not connect providers, send messages, or enable live automation.
 
 Related setup:
 

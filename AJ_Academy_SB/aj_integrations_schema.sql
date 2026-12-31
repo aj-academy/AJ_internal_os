@@ -2,12 +2,13 @@
 -- AJ Academy OS — Integration settings + run log (ADDITIVE ONLY, AJ-ONLY)
 -- File: aj_integrations_schema.sql
 -- Safe to re-run. Does NOT modify existing CRM / Knowledge Base tables.
+-- Re-running inserts only missing providers. Existing enabled/paused flags,
+-- connection_status, health-check fields, and aj_integration_runs history are preserved.
 -- Does NOT store provider API keys or secrets.
 -- Depends on: schema.sql (profiles). Independent of aj_guru_knowledge_schema.sql.
--- Review before running in a TEST Supabase project. Do not apply to production
--- until this feature is signed off.
+-- Confirm a recoverable backup before applying to the live AJ project.
 --
--- Defaults: every provider enabled=false, paused=false, test_mode=true,
+-- First-run defaults: every provider enabled=false, paused=false, test_mode=true,
 -- connection_status='not_connected'.
 -- =============================================================================
 
@@ -102,11 +103,16 @@ language plpgsql
 as $$
 begin
   new.brand := 'aj';
-  new.test_mode := true;
-  new.connection_status := 'not_connected';
-  new.last_health_check_at := null;
-  new.last_health_status := null;
   new.updated_at := now();
+  -- This phase still locks test mode on. Do not clear connection history here:
+  -- later connection/health-check writes, and migration re-runs, must keep
+  -- connection_status, last_health_check_at, and last_health_status.
+  new.test_mode := true;
+  if tg_op = 'INSERT' then
+    new.enabled := coalesce(new.enabled, false);
+    new.paused := coalesce(new.paused, false);
+    new.connection_status := coalesce(new.connection_status, 'not_connected');
+  end if;
   if new.enabled is not true then
     new.paused := false;
   end if;
@@ -168,11 +174,7 @@ values
   ('email', 'Email', false, false, true, 'not_connected'),
   ('website', 'Website leads', false, false, true, 'not_connected'),
   ('ai', 'AI providers', false, false, true, 'not_connected')
-on conflict (provider) do update
-set
-  display_name = excluded.display_name,
-  test_mode = true,
-  connection_status = 'not_connected';
+on conflict (provider) do nothing;
 
 comment on table public.aj_integrations is
   'AJ-only integration provider flags. No secrets. All providers start disabled, paused=false, test_mode=true, not_connected.';
@@ -180,7 +182,7 @@ comment on table public.aj_integrations is
 comment on table public.aj_integration_runs is
   'AJ integration run history. safe_error and request_meta must never contain secrets or raw provider tokens.';
 
--- Recovery (TEST only, after sign-off to undo):
+-- Recovery (only after sign-off to undo; drops GURU integration data):
 --   drop table if exists public.aj_integration_runs;
 --   drop table if exists public.aj_integrations;
 --   drop function if exists public.aj_integrations_before_write();

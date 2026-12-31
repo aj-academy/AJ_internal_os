@@ -113,7 +113,6 @@ export async function PATCH(request: Request) {
       enabled: nextEnabled,
       paused: nextPaused,
       test_mode: true,
-      connection_status: "not_connected",
       updated_by: session.user.id,
     })
     .eq("brand", "aj")
