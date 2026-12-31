@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "test:gateway": "npx --yes tsx --test lib/integrations/gateway/gateway.test.ts",
+    "test:gateway:security": "npx --yes tsx --test lib/integrations/gateway/gateway.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:smoke": "playwright test e2e/auth.setup.ts e2e/smoke",
     "test:e2e:phase6": "playwright test e2e/auth.setup.ts e2e/phase6 --retries=0",

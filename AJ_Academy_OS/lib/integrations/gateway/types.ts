@@ -52,6 +52,7 @@ export type GatewayLog = {
   action: string;
   status: "processed" | "duplicate" | "failed" | "skipped" | "disabled";
   safe_error: string | null;
+  credential_id: string | null;
   created_at: string;
 };
 

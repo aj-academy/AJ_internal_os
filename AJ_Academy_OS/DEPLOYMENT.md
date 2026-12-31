@@ -69,8 +69,12 @@ CRM Integration API Gateway (leave unset until a later approved phase):
 | Name | Notes |
 |------|--------|
 | `AJ_INTEGRATION_GATEWAY_ENABLED` | Must stay unset or `false`. Machine APIs return 503 when disabled. |
+| `AJ_INTEGRATION_DATA_MODE` | Leave unset or `mock`. `live` selects the real CRM adapter. |
+| `AJ_INTEGRATION_LIVE_WRITES` | Must stay unset or `false`. Real CRM writes stay off. |
 | `AJ_INTEGRATION_HMAC_SECRET` | Server-only HMAC key. Never `NEXT_PUBLIC_*`. |
 | `AJ_INTEGRATION_API_TOKEN` | Server-only bearer token. Never `NEXT_PUBLIC_*`. |
+| `AJ_INTEGRATION_CREDENTIALS` | Optional hashed scoped credentials JSON. Never `NEXT_PUBLIC_*`. |
+| `AJ_INTEGRATION_PERSIST` | Leave unset. Set `supabase` only after gateway SQL is applied. |
 
 See `docs/GURU_CRM_INTEGRATION_GATEWAY.md`. Do not enable these on production while the GURU backup blocker remains.
 

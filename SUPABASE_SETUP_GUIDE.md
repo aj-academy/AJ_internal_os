@@ -526,12 +526,14 @@ Run **`aj_integrations_schema.sql`** after `schema.sql`. Confirm a recoverable b
 - Local setup: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md`
 - Test verification: `AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md`
 
-### CRM Integration API Gateway (Phase 2, AJ-only)
+### CRM Integration API Gateway (Phase 2–3, AJ-only)
 
-No new SQL. The `/api/v1/integrations` machine APIs stay disabled unless `AJ_INTEGRATION_GATEWAY_ENABLED=true`. This phase uses mocked in-memory data and does not write `clients`, follow-ups, activities, or tasks.
+The `/api/v1/integrations` machine APIs stay disabled unless `AJ_INTEGRATION_GATEWAY_ENABLED=true`. Mock mode remains the default. Live CRM writes stay off unless `AJ_INTEGRATION_LIVE_WRITES=true`.
 
-- Docs and sample n8n requests: `AJ_Academy_OS/docs/GURU_CRM_INTEGRATION_GATEWAY.md`
-- Keep `AJ_INTEGRATION_HMAC_SECRET` and `AJ_INTEGRATION_API_TOKEN` server-only
-- Do not enable the gateway or apply production SQL until a recoverable backup exists and a later phase is approved
+Persistence tables for hashed credentials, idempotency, nonces, distributed rate limits, and gateway logs are in **`aj_integration_gateway_schema.sql`**. Do not apply that file to the live AJ project until a recoverable backup exists and the migration is approved.
+
+- Docs: `AJ_Academy_OS/docs/GURU_CRM_INTEGRATION_GATEWAY.md`
+- BB developer contract: `AJ_Academy_OS/docs/BB_CRM_INTEGRATION_API_CONTRACT.md`
+- Keep gateway secrets server-only
 
 If a leftover **`BB-internal-OS`** folder remains, close Cursor and any `npm run dev`, then delete that folder in File Explorer (it is an old duplicate).

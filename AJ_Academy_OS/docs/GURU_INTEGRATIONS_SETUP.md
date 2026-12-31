@@ -36,4 +36,4 @@ Stop using `/admin/integrations`, then optionally drop `aj_integration_runs`, `a
 
 Follow [GURU_TEST_VERIFICATION.md](./GURU_TEST_VERIFICATION.md). Keep every provider disabled. Do not send messages or trigger external automation.
 
-Phase 2 machine APIs for n8n live under `/api/v1/integrations` and stay disabled by default. See [GURU_CRM_INTEGRATION_GATEWAY.md](./GURU_CRM_INTEGRATION_GATEWAY.md).
+The Integrations page also shows CRM gateway status and execution logs. Machine APIs stay disabled by default. See [GURU_CRM_INTEGRATION_GATEWAY.md](./GURU_CRM_INTEGRATION_GATEWAY.md).

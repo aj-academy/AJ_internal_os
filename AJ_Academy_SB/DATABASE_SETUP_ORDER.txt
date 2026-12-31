@@ -230,12 +230,13 @@ GURU AI integration settings (AJ-only, additive)
   Setup: AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md
   Verification: AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md
 
-CRM Integration API Gateway (Phase 2, AJ-only)
-  No SQL in this phase. Mocked /api/v1/integrations endpoints stay disabled unless
-  AJ_INTEGRATION_GATEWAY_ENABLED=true. Live CRM writes remain off.
+CRM Integration API Gateway (Phase 2–3, AJ-only)
+  Mock mode needs no SQL. Persistence tables are in aj_integration_gateway_schema.sql
+  and must not be applied to production until a recoverable backup exists.
+  Gateway stays disabled unless AJ_INTEGRATION_GATEWAY_ENABLED=true.
+  Live CRM writes stay off unless AJ_INTEGRATION_LIVE_WRITES=true.
   Docs: AJ_Academy_OS/docs/GURU_CRM_INTEGRATION_GATEWAY.md
-  Do not apply production SQL or enable the gateway until a recoverable backup exists
-  and a later phase is approved.
+  BB contract: AJ_Academy_OS/docs/BB_CRM_INTEGRATION_API_CONTRACT.md
 
 Admin / Super Admin sidebar
   No SQL. Grouped searchable navigation lives in AJ_Academy_OS/app/admin/layout.tsx.

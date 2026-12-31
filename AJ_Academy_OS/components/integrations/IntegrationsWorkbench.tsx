@@ -16,6 +16,22 @@ import {
   type IntegrationRunRecord,
 } from "@/types/integrations";
 
+type GatewayStatus = {
+  enabled: boolean;
+  mode: string;
+  live_writes: boolean;
+  outbound_automation: boolean;
+  auth_configured: boolean;
+  runs: Array<{
+    id: string;
+    correlation_id: string;
+    action: string;
+    status: string;
+    safe_error: string | null;
+    created_at: string;
+  }>;
+};
+
 function statusLabel(row: IntegrationRecord): string {
   if (!row.enabled) return "Disabled";
   if (row.paused) return "Paused";
@@ -25,8 +41,10 @@ function statusLabel(row: IntegrationRecord): string {
 export function IntegrationsWorkbench() {
   const [integrations, setIntegrations] = useState<IntegrationRecord[]>([]);
   const [runs, setRuns] = useState<IntegrationRunRecord[]>([]);
+  const [gateway, setGateway] = useState<GatewayStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [runsLoading, setRunsLoading] = useState(true);
+  const [gatewayLoading, setGatewayLoading] = useState(true);
   const [savingProvider, setSavingProvider] = useState<IntegrationProvider | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -44,6 +62,20 @@ export function IntegrationsWorkbench() {
     }
     setIntegrations(payload.integrations ?? []);
     setLoading(false);
+  }, []);
+
+  const loadGateway = useCallback(async () => {
+    setGatewayLoading(true);
+    const res = await fetch("/api/admin/integrations/gateway");
+    const payload = (await res.json()) as GatewayStatus & { error?: string };
+    if (!res.ok) {
+      setGateway(null);
+      setError(payload.error ?? "Could not load gateway status.");
+      setGatewayLoading(false);
+      return;
+    }
+    setGateway(payload);
+    setGatewayLoading(false);
   }, []);
 
   const loadRuns = useCallback(async () => {
@@ -74,6 +106,13 @@ export function IntegrationsWorkbench() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [loadRuns]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadGateway();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadGateway]);
 
   const patchProvider = async (provider: IntegrationProvider, body: { enabled?: boolean; paused?: boolean }) => {
     setSavingProvider(provider);
@@ -111,6 +150,72 @@ export function IntegrationsWorkbench() {
         Providers are not connected until an actual connection and health check are implemented. Enabling a
         provider only records the admin flag. Test mode stays on.
       </p>
+
+      <Card className="rounded-2xl border-[#e8dcc8] py-0 shadow-sm">
+        <CardHeader className="border-b border-[#e8dcc8] pb-3 pt-4">
+          <CardTitle className="text-base text-[#3d3428]">CRM Integration Gateway</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 p-4">
+          {gatewayLoading ? (
+            <div className="flex items-center gap-2 text-sm text-[#6b5d4d]">
+              <Loader2 className="h-4 w-4 animate-spin" /> Loading gateway status…
+            </div>
+          ) : gateway ? (
+            <>
+              <dl className="grid gap-1 text-sm text-[#6b5d4d] sm:grid-cols-2">
+                <div className="flex justify-between gap-2">
+                  <dt>Access</dt>
+                  <dd className="font-medium text-[#3d3428]">{gateway.enabled ? "Enabled" : "Disabled"}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt>Data mode</dt>
+                  <dd className="font-medium text-[#3d3428]">{gateway.mode}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt>Live CRM writes</dt>
+                  <dd className="font-medium text-[#3d3428]">{gateway.live_writes ? "On" : "Off"}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt>Outbound automation</dt>
+                  <dd className="font-medium text-[#3d3428]">Off</dd>
+                </div>
+              </dl>
+              <p className="text-xs text-[#8a7a65]">
+                Gateway access stays disabled until the server flag is turned on. Secrets are never shown here.
+              </p>
+              {gateway.runs.length === 0 ? (
+                <p className="text-sm text-[#6b5d4d]">No gateway execution logs yet.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[640px] text-left text-sm">
+                    <thead className="bg-[#fffdf8] text-[#6b5d4d]">
+                      <tr>
+                        {["Time", "Action", "Status", "Details"].map((heading) => (
+                          <th key={heading} className="px-3 py-2 font-medium">
+                            {heading}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#efe6d6] text-[#3d3428]">
+                      {gateway.runs.slice(0, 20).map((run) => (
+                        <tr key={run.id}>
+                          <td className="px-3 py-2 whitespace-nowrap">{formatDateTimeIST(run.created_at)}</td>
+                          <td className="px-3 py-2">{run.action}</td>
+                          <td className="px-3 py-2 capitalize">{run.status}</td>
+                          <td className="px-3 py-2 text-[#6b5d4d]">{run.safe_error ?? "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-[#6b5d4d]">Gateway status is unavailable.</p>
+          )}
+        </CardContent>
+      </Card>
 
       {error ? (
         <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">

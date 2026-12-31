@@ -8,7 +8,7 @@ Do not apply SQL, merge to `main`, or deploy until the remaining blockers in the
 
 All providers must stay disabled. Do not send messages or trigger external automation.
 
-Phase 2 CRM Integration API Gateway work lives on `feat/crm-integration-api-gateway`. It does not unblock this production release. Gateway access stays disabled, and no production SQL is required for the mock phase.
+Phase 2–3 CRM Integration Gateway work lives on `feat/crm-integration-api-gateway` and `feat/crm-integration-gateway-hardening`. It does not unblock this production release. Gateway access and live CRM writes stay disabled. Do not apply `aj_integration_gateway_schema.sql` until a recoverable backup exists.
 
 ## Preconditions
 

@@ -1,23 +1,35 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, test } from "node:test";
+import { setLiveDbOverrideForTests } from "./adapters";
+import { createFakeLiveDb } from "./adapters/fakeLiveDb";
 import { handleGatewayRequest } from "./dispatch";
-import { signGatewayPayload } from "./hmac";
+import { buildCanonicalPayload, sha256Hex, signGatewayPayload } from "./hmac";
 import { resetMockStore } from "./mockStore";
 
 const HMAC_KEY = "gateway-test-hmac-key";
 const MACHINE_TOKEN = "gateway-test-machine-token";
 const ASSIGNEE = "11111111-1111-4111-8111-111111111111";
+const STUDENT = "33333333-3333-4333-8333-333333333333";
+const INACTIVE = "44444444-4444-4444-8444-444444444444";
 
 function enableGateway() {
   process.env.AJ_INTEGRATION_GATEWAY_ENABLED = "true";
   process.env.AJ_INTEGRATION_HMAC_SECRET = HMAC_KEY;
   process.env.AJ_INTEGRATION_API_TOKEN = MACHINE_TOKEN;
+  delete process.env.AJ_INTEGRATION_DATA_MODE;
+  delete process.env.AJ_INTEGRATION_LIVE_WRITES;
+  delete process.env.AJ_INTEGRATION_CREDENTIALS;
+  setLiveDbOverrideForTests(null);
 }
 
 function disableGateway() {
   delete process.env.AJ_INTEGRATION_GATEWAY_ENABLED;
   delete process.env.AJ_INTEGRATION_HMAC_SECRET;
   delete process.env.AJ_INTEGRATION_API_TOKEN;
+  delete process.env.AJ_INTEGRATION_DATA_MODE;
+  delete process.env.AJ_INTEGRATION_LIVE_WRITES;
+  delete process.env.AJ_INTEGRATION_CREDENTIALS;
 }
 
 function jsonRequest(
@@ -29,11 +41,15 @@ function jsonRequest(
     brand?: string;
     auth?: "hmac" | "token" | "none";
     idempotency?: string;
+    nonce?: string;
+    token?: string;
   } = {},
 ) {
   const method = init.method || "GET";
   const rawBody = method === "GET" ? "" : JSON.stringify(init.body || {});
   const timestamp = String(Math.floor(Date.now() / 1000));
+  const nonce = init.nonce || randomUUID();
+  const url = new URL(`http://localhost${path}`);
   const headers = new Headers({
     "content-type": "application/json",
     "x-forwarded-for": init.ip || `203.0.113.${Math.floor(Math.random() * 200) + 1}`,
@@ -43,12 +59,21 @@ function jsonRequest(
   if (init.idempotency) headers.set("idempotency-key", init.idempotency);
   const auth = init.auth ?? "hmac";
   if (auth === "hmac") {
+    const canonical = buildCanonicalPayload({
+      method,
+      path: url.pathname,
+      query: url.search,
+      timestamp,
+      nonce,
+      rawBody,
+    });
     headers.set("x-aj-timestamp", timestamp);
-    headers.set("x-aj-signature", signGatewayPayload(HMAC_KEY, timestamp, rawBody));
+    headers.set("x-aj-nonce", nonce);
+    headers.set("x-aj-signature", signGatewayPayload(HMAC_KEY, canonical));
   } else if (auth === "token") {
-    headers.set("authorization", `Bearer ${MACHINE_TOKEN}`);
+    headers.set("authorization", `Bearer ${init.token || MACHINE_TOKEN}`);
   }
-  return new Request(`http://localhost${path}`, {
+  return new Request(url, {
     method,
     headers,
     body: method === "GET" ? undefined : rawBody,
@@ -69,6 +94,7 @@ describe("CRM integration gateway", () => {
     assert.equal(result.status, 200);
     assert.equal(result.body.enabled, false);
     assert.equal(result.body.live_writes, false);
+    assert.equal(result.body.outbound_automation, false);
     assert.equal(result.body.mode, "mock");
   });
 
@@ -87,18 +113,16 @@ describe("CRM integration gateway", () => {
   });
 
   test("rejects missing authentication", async () => {
-    const result = await handleGatewayRequest(
-      jsonRequest("/api/v1/integrations/leads", { auth: "none" }),
-      { type: "leads.list" },
-    );
+    const result = await handleGatewayRequest(jsonRequest("/api/v1/integrations/leads", { auth: "none" }), {
+      type: "leads.list",
+    });
     assert.equal(result.status, 401);
   });
 
   test("rejects Birthmark Brahma brand requests", async () => {
-    const result = await handleGatewayRequest(
-      jsonRequest("/api/v1/integrations/leads", { brand: "bb" }),
-      { type: "leads.list" },
-    );
+    const result = await handleGatewayRequest(jsonRequest("/api/v1/integrations/leads", { brand: "bb" }), {
+      type: "leads.list",
+    });
     assert.equal(result.status, 403);
   });
 
@@ -220,10 +244,9 @@ describe("CRM integration gateway", () => {
     assert.equal(activity.status, 201);
     assert.equal(activity.body.sent, false);
 
-    const report = await handleGatewayRequest(
-      jsonRequest("/api/v1/integrations/reports/daily?date=2026-12-31"),
-      { type: "reports.daily" },
-    );
+    const report = await handleGatewayRequest(jsonRequest("/api/v1/integrations/reports/daily?date=2026-12-31"), {
+      type: "reports.daily",
+    });
     assert.equal(report.status, 200);
     const payload = report.body.report as { leads_total: number; mocked: boolean };
     assert.equal(payload.mocked, true);
@@ -281,10 +304,9 @@ describe("CRM integration gateway", () => {
   });
 
   test("accepts bearer token authentication", async () => {
-    const result = await handleGatewayRequest(
-      jsonRequest("/api/v1/integrations/leads", { auth: "token" }),
-      { type: "leads.list" },
-    );
+    const result = await handleGatewayRequest(jsonRequest("/api/v1/integrations/leads", { auth: "token" }), {
+      type: "leads.list",
+    });
     assert.equal(result.status, 200);
   });
 
@@ -292,12 +314,250 @@ describe("CRM integration gateway", () => {
     const ip = "198.51.100.20";
     let lastStatus = 200;
     for (let i = 0; i < 61; i += 1) {
-      const result = await handleGatewayRequest(
-        jsonRequest("/api/v1/integrations/leads", { ip, auth: "token" }),
-        { type: "leads.list" },
-      );
+      const result = await handleGatewayRequest(jsonRequest("/api/v1/integrations/leads", { ip, auth: "token" }), {
+        type: "leads.list",
+      });
       lastStatus = result.status;
     }
     assert.equal(lastStatus, 429);
+  });
+});
+
+describe("CRM integration gateway security", () => {
+  beforeEach(() => {
+    resetMockStore();
+    enableGateway();
+  });
+
+  test("rejects a replayed HMAC nonce", async () => {
+    const nonce = "nonce-replay-1";
+    const first = await handleGatewayRequest(jsonRequest("/api/v1/integrations/leads", { nonce }), {
+      type: "leads.list",
+    });
+    const second = await handleGatewayRequest(jsonRequest("/api/v1/integrations/leads", { nonce }), {
+      type: "leads.list",
+    });
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 401);
+  });
+
+  test("rejects a signature that omits method and path binding", async () => {
+    const request = jsonRequest("/api/v1/integrations/leads");
+    const headers = new Headers(request.headers);
+    headers.set("x-aj-signature", signGatewayPayload(HMAC_KEY, "v1-legacy"));
+    const tampered = new Request(request.url, { method: "GET", headers });
+    const result = await handleGatewayRequest(tampered, { type: "leads.list" });
+    assert.equal(result.status, 401);
+  });
+
+  test("rejects a scoped credential without the required scope", async () => {
+    delete process.env.AJ_INTEGRATION_API_TOKEN;
+    delete process.env.AJ_INTEGRATION_HMAC_SECRET;
+    process.env.AJ_INTEGRATION_CREDENTIALS = JSON.stringify([
+      {
+        id: "reports-only",
+        brand: "aj",
+        token_sha256: sha256Hex("reports-token"),
+        scopes: ["reports.read"],
+        enabled: true,
+      },
+    ]);
+    const result = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/leads", { auth: "token", token: "reports-token" }),
+      { type: "leads.list" },
+    );
+    assert.equal(result.status, 403);
+  });
+
+  test("rejects a disabled scoped credential", async () => {
+    delete process.env.AJ_INTEGRATION_API_TOKEN;
+    delete process.env.AJ_INTEGRATION_HMAC_SECRET;
+    process.env.AJ_INTEGRATION_CREDENTIALS = JSON.stringify([
+      {
+        id: "disabled-n8n",
+        brand: "aj",
+        token: "disabled-token",
+        scopes: ["leads.read"],
+        enabled: false,
+      },
+    ]);
+    const result = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/leads", { auth: "token", token: "disabled-token" }),
+      { type: "leads.list" },
+    );
+    assert.equal(result.status, 403);
+  });
+
+  test("rejects student or inactive lead assignees", async () => {
+    const student = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/leads", {
+        method: "POST",
+        body: { lead_name: "Asha", phone: "9111111111", assigned_to: STUDENT },
+        idempotency: "bad-assignee-1",
+      }),
+      { type: "leads.create" },
+    );
+    const inactive = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/leads", {
+        method: "POST",
+        body: { lead_name: "Asha", phone: "9222222222", assigned_to: INACTIVE },
+        idempotency: "bad-assignee-2",
+      }),
+      { type: "leads.create" },
+    );
+    assert.equal(student.status, 400);
+    assert.equal(inactive.status, 400);
+  });
+
+  test("rejects an unknown CRM status", async () => {
+    const created = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/leads", {
+        method: "POST",
+        body: { lead_name: "Asha", phone: "9333333333" },
+        idempotency: "status-lead",
+      }),
+      { type: "leads.create" },
+    );
+    const patched = await handleGatewayRequest(
+      jsonRequest(`/api/v1/integrations/leads/${created.body.client_id}`, {
+        method: "PATCH",
+        body: { status: "Contacted Yesterday" },
+        idempotency: "bad-status",
+      }),
+      { type: "leads.patch", id: String(created.body.client_id) },
+    );
+    assert.equal(patched.status, 400);
+  });
+});
+
+describe("CRM live adapter", () => {
+  beforeEach(() => {
+    resetMockStore();
+    enableGateway();
+    process.env.AJ_INTEGRATION_DATA_MODE = "live";
+    delete process.env.AJ_INTEGRATION_LIVE_WRITES;
+    setLiveDbOverrideForTests(
+      createFakeLiveDb({
+        people: [{ id: ASSIGNEE, role: "employee", status: "active" }],
+        leads: [
+          {
+            id: "55555555-5555-4555-8555-555555555555",
+            lead_name: "Existing",
+            phone: "9876500000",
+            email: "existing@example.com",
+            status: "New",
+            source: "Website",
+            created_at: "2026-12-31T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+  });
+
+  test("reads synthetic live leads and blocks writes by default", async () => {
+    const listed = await handleGatewayRequest(jsonRequest("/api/v1/integrations/leads"), { type: "leads.list" });
+    assert.equal(listed.status, 200);
+    assert.equal((listed.body.leads as unknown[]).length, 1);
+    assert.equal(listed.body.mocked, false);
+
+    const created = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/leads", {
+        method: "POST",
+        body: { lead_name: "Live Lead", phone: "9000000099" },
+        idempotency: "live-write-blocked",
+      }),
+      { type: "leads.create" },
+    );
+    assert.equal(created.status, 403);
+  });
+
+  test("writes to the fake live adapter only when live writes are enabled", async () => {
+    process.env.AJ_INTEGRATION_LIVE_WRITES = "true";
+    const db = createFakeLiveDb({
+      people: [{ id: ASSIGNEE, role: "employee", status: "active" }],
+    });
+    setLiveDbOverrideForTests(db);
+    const created = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/leads", {
+        method: "POST",
+        body: { lead_name: "Live Lead", phone: "9000000099", assigned_to: ASSIGNEE },
+        idempotency: "live-write-on",
+      }),
+      { type: "leads.create" },
+    );
+    assert.equal(created.status, 201);
+    assert.equal(created.body.mocked, false);
+    assert.equal(db.writes > 0, true);
+  });
+});
+
+describe("n8n website lead intake contract", () => {
+  beforeEach(() => {
+    resetMockStore();
+    enableGateway();
+  });
+
+  test("runs the synthetic website intake callback contract", async () => {
+    const intake = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/n8n/callback", {
+        method: "POST",
+        body: {
+          action: "lead.intake",
+          payload: {
+            lead_name: "Synthetic Website Lead",
+            phone: "9000000101",
+            email: "synthetic.lead@example.com",
+            source: "Website",
+            notes: "Contract test only",
+          },
+        },
+        idempotency: "n8n:website:intake:synthetic-1",
+      }),
+      { type: "n8n.callback" },
+    );
+    assert.equal(intake.status, 201);
+    const leadId = String(intake.body.client_id);
+
+    const followup = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/n8n/callback", {
+        method: "POST",
+        body: {
+          action: "lead.create_followup",
+          payload: { lead_id: leadId, follow_up_date: "2026-12-31", follow_up_type: "Call" },
+        },
+        idempotency: "n8n:website:followup:synthetic-1",
+      }),
+      { type: "n8n.callback" },
+    );
+    assert.equal(followup.status, 201);
+
+    const activity = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/n8n/callback", {
+        method: "POST",
+        body: {
+          action: "lead.add_activity",
+          payload: {
+            lead_id: leadId,
+            channel: "note",
+            direction: "internal",
+            notes: "n8n recorded intake. No outbound message.",
+          },
+        },
+        idempotency: "n8n:website:activity:synthetic-1",
+      }),
+      { type: "n8n.callback" },
+    );
+    assert.equal(activity.status, 201);
+    assert.equal(activity.body.sent, false);
+
+    const report = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/n8n/callback", {
+        method: "POST",
+        body: { action: "report.daily", payload: {} },
+        idempotency: "n8n:website:report:synthetic-1",
+      }),
+      { type: "n8n.callback" },
+    );
+    assert.equal(report.status, 200);
   });
 });

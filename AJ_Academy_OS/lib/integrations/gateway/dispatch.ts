@@ -1,8 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { checkRateLimit, clientIp } from "@/lib/security/rateLimit";
+import { clientIp } from "@/lib/security/rateLimit";
 import { authenticateGatewayRequest, resolveGatewayBrand } from "./auth";
 import { GATEWAY_RATE_LIMIT, getGatewayConfig } from "./config";
-import { appendGatewayLog, getIdempotentResult, listGatewayLogs, saveIdempotentResult } from "./mockStore";
+import {
+  hitDistributedRateLimit,
+  loadIdempotentResult,
+  readGatewayLogs,
+  storeIdempotentResult,
+  writeGatewayLog,
+} from "./persistRemote";
 import {
   createActivity,
   createFollowup,
@@ -65,7 +71,7 @@ function withHeaders(result: GatewayResult, correlationId: string): GatewayResul
   };
 }
 
-function logResult(action: string, correlationId: string, result: GatewayResult) {
+async function logResult(action: string, correlationId: string, result: GatewayResult, credentialId?: string) {
   const status =
     result.status === 503
       ? "disabled"
@@ -74,11 +80,12 @@ function logResult(action: string, correlationId: string, result: GatewayResult)
         : result.status >= 400
           ? "failed"
           : "processed";
-  appendGatewayLog({
+  await writeGatewayLog({
     correlation_id: correlationId,
     action,
     status,
     safe_error: result.status >= 400 ? String(result.body.error || "Request failed.") : null,
+    credential_id: credentialId ?? null,
   });
 }
 
@@ -114,8 +121,8 @@ function runN8nEvent(body: Record<string, unknown>, correlationId: string): Gate
       event,
       queued: false,
       delivered: false,
-      mocked: true,
-      note: "n8n workflows are hosted separately. This gateway does not call n8n while live outbound delivery is disabled.",
+      outbound_automation: false,
+      note: "n8n workflows are hosted separately. This gateway does not call n8n while outbound automation is disabled.",
     },
   };
 }
@@ -132,16 +139,17 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
           brand: "aj",
           enabled: config.enabled,
           mode: config.mode,
-          live_writes: false,
+          live_writes: config.liveWrites,
+          outbound_automation: false,
           n8n: "external",
-          auth_configured: Boolean(config.hmacKey || config.machineToken),
+          auth_configured: Boolean(config.hmacKey || config.machineToken || config.credentialsJson),
         },
       },
       correlationId,
     );
   }
 
-  const limited = checkRateLimit(`gateway:${clientIp(request)}`, GATEWAY_RATE_LIMIT);
+  const limited = await hitDistributedRateLimit(`gateway:${clientIp(request)}`, GATEWAY_RATE_LIMIT.limit, GATEWAY_RATE_LIMIT.windowMs);
   if (!limited.ok) {
     return withHeaders(
       {
@@ -157,7 +165,7 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
   const parsed = parseJsonBody(rawBody);
   if (!parsed.ok) {
     const result = withHeaders({ status: 400, body: { error: parsed.error } }, correlationId);
-    logResult(action.type, correlationId, result);
+    await logResult(action.type, correlationId, result);
     return result;
   }
   const body = asRecord(parsed.value);
@@ -165,7 +173,7 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
   const brand = resolveGatewayBrand(request, body);
   if (!brand.ok) {
     const result = withHeaders({ status: brand.status, body: { error: brand.error } }, correlationId);
-    logResult(action.type, correlationId, result);
+    await logResult(action.type, correlationId, result);
     return result;
   }
 
@@ -177,28 +185,32 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
           error: "Integration gateway is disabled.",
           enabled: false,
           live_writes: false,
+          outbound_automation: false,
         },
       },
       correlationId,
     );
-    logResult(action.type, correlationId, result);
+    await logResult(action.type, correlationId, result);
     return result;
   }
 
-  const auth = authenticateGatewayRequest(request, rawBody);
+  const auth = await authenticateGatewayRequest(request, rawBody, action.type);
   if (!auth.ok) {
     const result = withHeaders({ status: auth.status, body: { error: auth.error } }, correlationId);
-    logResult(action.type, correlationId, result);
+    await logResult(action.type, correlationId, result);
     return result;
   }
 
   if (action.type === "runs") {
-    return withHeaders({ status: 200, body: { correlation_id: correlationId, runs: listGatewayLogs() } }, correlationId);
+    return withHeaders(
+      { status: 200, body: { correlation_id: correlationId, runs: await readGatewayLogs() } },
+      correlationId,
+    );
   }
 
   if (request.method !== "GET" && !body && rawBody.trim()) {
     const result = withHeaders({ status: 400, body: { error: "JSON body must be an object." } }, correlationId);
-    logResult(action.type, correlationId, result);
+    await logResult(action.type, correlationId, result, auth.credential.id);
     return result;
   }
 
@@ -208,70 +220,75 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
   const idempotencyKey = isWrite ? readIdempotencyKey(request, payload) : "";
   if (isWrite && !idempotencyKey) {
     const result = withHeaders({ status: 400, body: { error: "Idempotency-Key is required." } }, correlationId);
-    logResult(action.type, correlationId, result);
+    await logResult(action.type, correlationId, result, auth.credential.id);
     return result;
   }
   if (isWrite) {
-    const replay = getIdempotentResult(`${action.type}:${idempotencyKey}`);
+    const replay = await loadIdempotentResult(`${action.type}:${idempotencyKey}`);
     if (replay) {
       return withHeaders({ status: replay.status, body: { ...replay.body, replayed: true } }, correlationId);
     }
   }
 
   let result: GatewayResult;
-  switch (action.type) {
-    case "leads.create":
-      result = createLead(payload, correlationId);
-      break;
-    case "leads.list":
-      result = listLeads(url, correlationId);
-      break;
-    case "leads.get":
-      result = getLead(action.id, correlationId);
-      break;
-    case "leads.patch":
-      result = patchLead(action.id, payload, correlationId);
-      break;
-    case "followups.create":
-      result = createFollowup(action.leadId, payload, correlationId);
-      break;
-    case "followups.list":
-      result = listFollowups(action.leadId, correlationId);
-      break;
-    case "tasks.create":
-      result = createTask(payload, correlationId);
-      break;
-    case "tasks.list":
-      result = listTasks(correlationId);
-      break;
-    case "tasks.get":
-      result = getTask(action.id, correlationId);
-      break;
-    case "tasks.patch":
-      result = patchTask(action.id, payload, correlationId);
-      break;
-    case "activities.create":
-      result = createActivity(payload, correlationId);
-      break;
-    case "activities.list":
-      result = listActivities(url, correlationId);
-      break;
-    case "reports.daily":
-      result = dailyReport(url, correlationId);
-      break;
-    case "n8n.callback":
-      result = await runN8nCallback(payload, correlationId, url);
-      break;
-    case "n8n.events":
-      result = runN8nEvent(payload, correlationId);
-      break;
-    default:
-      result = { status: 404, body: { error: "Unknown gateway action." } };
+  try {
+    switch (action.type) {
+      case "leads.create":
+        result = await createLead(payload, correlationId);
+        break;
+      case "leads.list":
+        result = await listLeads(url, correlationId);
+        break;
+      case "leads.get":
+        result = await getLead(action.id, correlationId);
+        break;
+      case "leads.patch":
+        result = await patchLead(action.id, payload, correlationId);
+        break;
+      case "followups.create":
+        result = await createFollowup(action.leadId, payload, correlationId);
+        break;
+      case "followups.list":
+        result = await listFollowups(action.leadId, correlationId);
+        break;
+      case "tasks.create":
+        result = await createTask(payload, correlationId);
+        break;
+      case "tasks.list":
+        result = await listTasks(correlationId);
+        break;
+      case "tasks.get":
+        result = await getTask(action.id, correlationId);
+        break;
+      case "tasks.patch":
+        result = await patchTask(action.id, payload, correlationId);
+        break;
+      case "activities.create":
+        result = await createActivity(payload, correlationId);
+        break;
+      case "activities.list":
+        result = await listActivities(url, correlationId);
+        break;
+      case "reports.daily":
+        result = await dailyReport(url, correlationId);
+        break;
+      case "n8n.callback":
+        result = await runN8nCallback(payload, correlationId, url);
+        break;
+      case "n8n.events":
+        result = runN8nEvent(payload, correlationId);
+        break;
+      default:
+        result = { status: 404, body: { error: "Unknown gateway action." } };
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Gateway request failed.";
+    result = { status: message.includes("disabled") ? 403 : 500, body: { error: message } };
   }
 
   if (isWrite && result.status < 400) {
-    saveIdempotentResult(`${action.type}:${idempotencyKey}`, { status: result.status, body: result.body });
+    await storeIdempotentResult(`${action.type}:${idempotencyKey}`, { status: result.status, body: result.body });
   }
-  logResult(action.type, correlationId, result);
+  await logResult(action.type, correlationId, result, auth.credential.id);
   return withHeaders(result, correlationId);
 }

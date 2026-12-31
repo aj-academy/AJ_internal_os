@@ -1,8 +1,11 @@
-import { getGatewayConfig, isGatewayAuthConfigured } from "./config";
-import { safeEqual, verifyGatewaySignature } from "./hmac";
+import { getGatewayConfig, isGatewayAuthConfigured, GATEWAY_MAX_SKEW_SECONDS } from "./config";
+import { findCredentialByToken, findHmacCredential, type MachineCredential } from "./credentials";
+import { verifyGatewaySignature } from "./hmac";
+import { rememberNonce } from "./persistRemote";
+import { hasScope, requiredScopeForAction, type GatewayScope } from "./scopes";
 
 export type GatewayAuthResult =
-  | { ok: true; mode: "hmac" | "token" }
+  | { ok: true; mode: "hmac" | "token"; credential: MachineCredential }
   | { ok: false; status: number; error: string };
 
 function bearerToken(request: Request): string {
@@ -11,7 +14,11 @@ function bearerToken(request: Request): string {
   return match?.[1]?.trim() || "";
 }
 
-export function authenticateGatewayRequest(request: Request, rawBody: string): GatewayAuthResult {
+export async function authenticateGatewayRequest(
+  request: Request,
+  rawBody: string,
+  action: string,
+): Promise<GatewayAuthResult> {
   const config = getGatewayConfig();
   if (!isGatewayAuthConfigured(config)) {
     return { ok: false, status: 503, error: "Integration credentials are not configured." };
@@ -19,44 +26,66 @@ export function authenticateGatewayRequest(request: Request, rawBody: string): G
 
   const signature = request.headers.get("x-aj-signature") || "";
   const timestamp = request.headers.get("x-aj-timestamp") || "";
+  const nonce = request.headers.get("x-aj-nonce") || "";
   const token = bearerToken(request);
+  const url = new URL(request.url);
+  let credential: MachineCredential | null = null;
+  let mode: "hmac" | "token" = "hmac";
 
-  if (signature || timestamp) {
+  if (signature || timestamp || nonce) {
     if (!config.hmacKey) {
       return { ok: false, status: 401, error: "HMAC authentication is not configured." };
     }
     const verified = verifyGatewaySignature({
       hmacKey: config.hmacKey,
+      method: request.method,
+      path: url.pathname,
+      query: url.search,
       timestamp,
+      nonce,
       rawBody,
       signature,
     });
     if (!verified.ok) return { ok: false, status: 401, error: verified.error };
-    return { ok: true, mode: "hmac" };
+    const expiresAt = (Number(timestamp) + GATEWAY_MAX_SKEW_SECONDS) * 1000;
+    if (!(await rememberNonce(nonce, expiresAt))) {
+      return { ok: false, status: 401, error: "Nonce has already been used." };
+    }
+    credential = findHmacCredential();
+    mode = "hmac";
+  } else if (token) {
+    credential = findCredentialByToken(token);
+    mode = "token";
+    if (!credential) return { ok: false, status: 401, error: "Invalid integration token." };
+  } else {
+    return { ok: false, status: 401, error: "Missing integration authentication." };
   }
 
-  if (token) {
-    if (!config.machineToken) {
-      return { ok: false, status: 401, error: "Token authentication is not configured." };
-    }
-    if (!safeEqual(token, config.machineToken)) {
-      return { ok: false, status: 401, error: "Invalid integration token." };
-    }
-    return { ok: true, mode: "token" };
+  if (!credential) return { ok: false, status: 401, error: "Invalid integration credential." };
+  if (credential.brand !== "aj") {
+    return { ok: false, status: 403, error: "This gateway is AJ-only. Birthmark Brahma records are isolated." };
+  }
+  if (!credential.enabled) {
+    return { ok: false, status: 403, error: "Integration credential is disabled." };
   }
 
-  return { ok: false, status: 401, error: "Missing integration authentication." };
+  const required = requiredScopeForAction(action);
+  if (!hasScope(credential.scopes, required as GatewayScope | null)) {
+    return { ok: false, status: 403, error: "Integration credential is missing the required scope." };
+  }
+
+  return { ok: true, mode, credential };
 }
 
-export function resolveGatewayBrand(request: Request, body: Record<string, unknown> | null): {
-  ok: true;
-} | {
-  ok: false;
-  status: number;
-  error: string;
-} {
+export function resolveGatewayBrand(
+  request: Request,
+  body: Record<string, unknown> | null,
+): { ok: true } | { ok: false; status: number; error: string } {
   const headerBrand = (request.headers.get("x-aj-brand") || "").trim().toLowerCase();
   const bodyBrand = typeof body?.brand === "string" ? body.brand.trim().toLowerCase() : "";
+  if (headerBrand && bodyBrand && headerBrand !== bodyBrand) {
+    return { ok: false, status: 403, error: "Brand header and body must match." };
+  }
   const brand = headerBrand || bodyBrand || "aj";
   if (brand !== "aj") {
     return {

@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireActiveAdminApi } from "@/lib/integrations/auth";
 import { getGatewayConfig } from "@/lib/integrations/gateway/config";
-import { listGatewayLogs } from "@/lib/integrations/gateway/mockStore";
+import { publicCredentialSummaries } from "@/lib/integrations/gateway/credentials";
+import { readGatewayLogs } from "@/lib/integrations/gateway/persistRemote";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Active-admin view of gateway flags and in-memory mock execution logs. */
+/** Active-admin view of gateway flags, credential metadata, and execution logs. Never returns secrets. */
 export async function GET() {
   const session = await requireActiveAdminApi();
   if (session.response || !session.user) return session.response!;
@@ -16,8 +17,10 @@ export async function GET() {
     brand: "aj",
     enabled: config.enabled,
     mode: config.mode,
-    live_writes: false,
-    auth_configured: Boolean(config.hmacKey || config.machineToken),
-    runs: listGatewayLogs(),
+    live_writes: config.liveWrites,
+    outbound_automation: false,
+    auth_configured: Boolean(config.hmacKey || config.machineToken || config.credentialsJson),
+    credentials: publicCredentialSummaries(),
+    runs: await readGatewayLogs(),
   });
 }

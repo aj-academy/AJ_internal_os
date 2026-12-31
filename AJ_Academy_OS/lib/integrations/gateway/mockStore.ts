@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { resetGatewayPersistence } from "./persist";
 import type { GatewayLog, MockActivity, MockFollowup, MockLead, MockTask } from "./types";
 import { normalizeEmail, normalizePhone } from "./phone";
 
@@ -22,6 +23,7 @@ export function resetMockStore() {
   activities.clear();
   logs.length = 0;
   idempotency.clear();
+  resetGatewayPersistence();
 }
 
 export function listMockLeads(query?: { phone?: string; email?: string; status?: string }) {
