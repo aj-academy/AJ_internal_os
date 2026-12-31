@@ -98,9 +98,15 @@ export function loadMachineCredentials(): MachineCredential[] {
   return rows;
 }
 
+const HMAC_ONLY_CREDENTIAL_IDS = new Set(["legacy-hmac", "n8n-callback"]);
+
 export function findCredentialByToken(token: string): MachineCredential | null {
   const digest = sha256Hex(token);
-  return loadMachineCredentials().find((row) => safeEqual(row.tokenSha256, digest)) ?? null;
+  return (
+    loadMachineCredentials().find(
+      (row) => !HMAC_ONLY_CREDENTIAL_IDS.has(row.id) && safeEqual(row.tokenSha256, digest),
+    ) ?? null
+  );
 }
 
 export function findHmacCredential(): MachineCredential | null {

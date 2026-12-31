@@ -602,4 +602,34 @@ describe("n8n website lead intake contract", () => {
     );
     assert.equal(leads.status, 401);
   });
+
+  test("callback-only credentials are rejected as bearer tokens on CRM write routes", async () => {
+    const callbackKey = "n8n-callback-only-key";
+    process.env.AJ_INTEGRATION_HMAC_SECRET = HMAC_KEY;
+    setN8nCallbackHmacKey(callbackKey);
+
+    const bearerWrite = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/leads", {
+        method: "POST",
+        auth: "token",
+        token: callbackKey,
+        body: { lead_name: "Bearer Callback Lead", phone: "9000000077" },
+        idempotency: "n8n-callback-bearer-1",
+      }),
+      { type: "leads.create" },
+    );
+    assert.equal(bearerWrite.status, 401);
+
+    const bearerFollowup = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/leads/33333333-3333-4333-8333-333333333333/followups", {
+        method: "POST",
+        auth: "token",
+        token: callbackKey,
+        body: { follow_up_date: "2026-12-31", follow_up_type: "Call" },
+        idempotency: "n8n-callback-bearer-2",
+      }),
+      { type: "followups.create", leadId: "33333333-3333-4333-8333-333333333333" },
+    );
+    assert.equal(bearerFollowup.status, 401);
+  });
 });

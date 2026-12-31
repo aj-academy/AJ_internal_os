@@ -99,7 +99,7 @@ Do this only after explicit release approval.
 4. Set host env only:
    - `AJ_INTEGRATION_SECRETS_KEY` if stored provider secrets are used
    - keep `GURU_LIVE_PROVIDER_CALLS`, `AJ_INTEGRATION_GATEWAY_ENABLED`, `AJ_INTEGRATION_LIVE_WRITES`, and `AJ_INTEGRATION_OUTBOUND_AUTOMATION` unset
-   - keep `AJ_INTEGRATION_HMAC_SECRET` as the full gateway credential; the n8n signing secret is callback-only
+   - keep `AJ_INTEGRATION_HMAC_SECRET` as the full gateway credential; the n8n signing secret is callback-only and is not accepted as a bearer token on CRM write routes
 5. Sign in as an active admin and open `/admin/guru/command-center`.
 6. Sign in as an employee and open `/employee/guru`.
 7. Confirm:

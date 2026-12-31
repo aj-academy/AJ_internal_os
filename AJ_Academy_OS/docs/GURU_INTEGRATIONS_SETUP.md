@@ -27,7 +27,7 @@ Admin page for provider flags, encrypted configuration, and connection tests. n8
 - Stored secrets are encrypted and masked. The browser never receives the original secret.
 - Statuses: Not configured, Configured, Connected, Connection failed, Disabled.
 - Command Centre reads the same stored OpenAI/Grok/Gemini settings. Live model calls stay off unless `GURU_LIVE_PROVIDER_CALLS=true`. Mock and disconnected defaults are respected.
-- The stored n8n signing secret is used only for n8n callback authentication. It does not replace `AJ_INTEGRATION_HMAC_SECRET` and does not grant full CRM gateway scopes. Gateway access and live writes stay disabled by default.
+- The stored n8n signing secret is used only for n8n callback authentication. It does not replace `AJ_INTEGRATION_HMAC_SECRET`, is not accepted as a bearer token on CRM write routes, and does not grant full CRM gateway scopes. Gateway access and live writes stay disabled by default.
 - Existing staff email send and WhatsApp `wa.me` compose are unchanged.
 
 ## Recovery

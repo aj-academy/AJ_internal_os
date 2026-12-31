@@ -67,6 +67,9 @@ export async function authenticateGatewayRequest(
     credential = findCredentialByToken(token);
     mode = "token";
     if (!credential) return { ok: false, status: 401, error: "Invalid integration token." };
+    if (credential.id === "n8n-callback" || credential.id === "legacy-hmac") {
+      return { ok: false, status: 401, error: "Callback credentials cannot be used as bearer tokens." };
+    }
   } else {
     return { ok: false, status: 401, error: "Missing integration authentication." };
   }
