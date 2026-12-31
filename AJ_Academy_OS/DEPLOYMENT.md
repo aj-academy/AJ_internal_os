@@ -53,6 +53,17 @@ Optional (PWA manifest / install icon URLs only — **not** required for sign-in
 
 If you skip `NEXT_PUBLIC_SITE_URL`, Vercel’s deploy URL is used automatically; login still works once the three Supabase variables above are set.
 
+CRM switcher:
+
+| Name | Example |
+|------|---------|
+| `NEXT_PUBLIC_AJ_CRM_URL` | `https://aj-internal-os.vercel.app/login` |
+| `NEXT_PUBLIC_BB_CRM_URL` | `https://crm.birthmarkbrahma.com/` |
+
+`https://crm.birthmarkbrahma.com/` redirects unauthenticated users to `/login`.
+
+These values only tell the header switcher where to send the browser. They do not share sessions, cookies, or tokens between CRMs. After changing them, redeploy so the public Next.js build picks up the new values.
+
 ## Supabase
 
 **Authentication** → **URL configuration**:
