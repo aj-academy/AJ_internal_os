@@ -222,6 +222,15 @@ GURU AI Knowledge Base (AJ-only, additive)
   Setup: AJ_Academy_OS/docs/GURU_KNOWLEDGE_BASE.md
   Future AI retrieval must read public.aj_guru_knowledge_published only. No BB tables.
 
+GURU AI Command Centre (AJ-only, additive)
+  aj_guru_command_centre_schema.sql — command sessions, messages, proposed actions, approvals, and execution records.
+  RLS for active admin/super_admin. Reads aj_guru_knowledge_published only. No BB tables.
+  Run after aj_guru_knowledge_schema.sql. Confirm a recoverable backup before applying to the live AJ project.
+  Do not apply this SQL until production migration is explicitly approved.
+  App: Admin → Company Resources → GURU AI – Command Centre (`/admin/guru/command-center`)
+  Setup: AJ_Academy_OS/docs/GURU_COMMAND_CENTRE.md
+  Provider calls stay disabled until credentials are configured. Live CRM writes and outbound messages stay off.
+
 GURU AI integration settings (AJ-only, additive)
   aj_integrations_schema.sql — aj_integrations + aj_integration_runs + RLS. No secrets stored.
   Providers seed disabled, test mode on, not connected. Re-running preserves existing provider flags and connection history.

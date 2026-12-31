@@ -26,6 +26,7 @@ Inactive admins and non-admin roles are redirected or receive `403` from `/api/a
 - Categories are a fixed list (company profile, courses and services, pricing, FAQs, sales scripts, templates, brand guidelines, business rules). Settings does not currently provide a configurable GURU category list.
 - Saves send `expected_revision`. A stale save returns HTTP 409 instead of overwriting a newer row.
 - Future AI retrieval must read **`public.aj_guru_knowledge_published`** only (published AJ entries). Drafts and archived rows are excluded.
+- The Command Centre at `/admin/guru/command-center` reads that published view only. See [GURU_COMMAND_CENTRE.md](./GURU_COMMAND_CENTRE.md).
 
 ## Test verification
 

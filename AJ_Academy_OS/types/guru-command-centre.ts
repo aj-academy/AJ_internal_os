@@ -1,0 +1,108 @@
+export const GURU_COMMAND_CAPABILITIES = [
+  "lead_generation",
+  "crm_lead_analysis",
+  "follow_up_planning",
+  "whatsapp_draft",
+  "email_draft",
+  "proposal_preparation",
+  "daily_business_report",
+  "social_content_planning",
+] as const;
+
+export type GuruCommandCapability = (typeof GURU_COMMAND_CAPABILITIES)[number];
+
+export type GuruCommandRisk = "read" | "draft" | "crm_write" | "external_communication" | "workflow";
+
+export type GuruCommandActionStatus =
+  | "proposed"
+  | "approved"
+  | "rejected"
+  | "cancelled"
+  | "executed"
+  | "blocked";
+
+export type GuruCommandDecision = "approve" | "reject" | "cancel";
+
+export type GuruCapabilityDefinition = {
+  id: GuruCommandCapability;
+  label: string;
+  summary: string;
+  suggestedCommand: string;
+  risk: GuruCommandRisk;
+  requiresApproval: boolean;
+  crmApis: string[];
+  n8nWorkflows: string[];
+  knowledgeCategories: string[];
+};
+
+export type GuruCommandSession = {
+  id: string;
+  brand: "aj";
+  title: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type GuruCommandMessage = {
+  id: string;
+  session_id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  capability: GuruCommandCapability | null;
+  mocked: boolean;
+  provider: string | null;
+  created_at: string;
+};
+
+export type GuruCommandAction = {
+  id: string;
+  session_id: string;
+  message_id: string | null;
+  capability: GuruCommandCapability;
+  title: string;
+  preview: Record<string, unknown>;
+  risk: GuruCommandRisk;
+  requires_approval: boolean;
+  status: GuruCommandActionStatus;
+  decided_by: string | null;
+  decided_at: string | null;
+  created_at: string;
+};
+
+export type GuruCommandExecution = {
+  id: string;
+  session_id: string;
+  action_id: string | null;
+  status: "completed" | "blocked" | "failed";
+  mocked: boolean;
+  live_writes: boolean;
+  outbound_communication: boolean;
+  workflow_triggered: boolean;
+  result: Record<string, unknown>;
+  safe_error: string | null;
+  created_by: string | null;
+  created_at: string;
+};
+
+export type GuruPublishedKnowledge = {
+  id: string;
+  title: string;
+  category: string;
+  content: string;
+};
+
+export type GuruCrmSnapshot = {
+  mocked: boolean;
+  leads_total: number;
+  leads_by_status: Record<string, number>;
+  followups_pending: number;
+  source: "crm" | "mock";
+};
+
+export type GuruProviderStatus = {
+  openai_configured: boolean;
+  grok_configured: boolean;
+  live_calls_enabled: boolean;
+  active_provider: "openai" | "grok" | "mock";
+};

@@ -515,6 +515,17 @@ Run **`aj_guru_knowledge_schema.sql`** after `schema.sql`. Confirm a recoverable
 - Local setup: `AJ_Academy_OS/docs/GURU_KNOWLEDGE_BASE.md`
 - Test verification: `AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md`
 
+### GURU AI Command Centre (admin, AJ-only)
+
+Run **`aj_guru_command_centre_schema.sql`** after `aj_guru_knowledge_schema.sql`. Confirm a recoverable backup before applying it to the live AJ project `urgqnaxzeffgwfnlbixv`. Do not apply this SQL until production migration is explicitly approved.
+
+- Creates AJ-only command sessions, messages, proposed actions, approvals, and execution records
+- RLS: **active** `admin` / `super_admin`; Command Centre reads `aj_guru_knowledge_published` only
+- Provider calls stay disabled until OpenAI/Grok credentials are configured and `GURU_LIVE_PROVIDER_CALLS=true`
+- Human approval is required before external communication, CRM writes, or n8n workflow execution; this phase records dry-runs only
+- App: Admin sidebar **Company Resources → GURU AI – Command Centre** → `/admin/guru/command-center`
+- Local setup: `AJ_Academy_OS/docs/GURU_COMMAND_CENTRE.md`
+
 ### GURU AI integration settings (admin, AJ-only)
 
 Run **`aj_integrations_schema.sql`** after `schema.sql`. Confirm a recoverable backup before applying it to the live AJ project `urgqnaxzeffgwfnlbixv`. Re-running inserts only missing providers and preserves existing flags, connection status, health-check fields, and run history.

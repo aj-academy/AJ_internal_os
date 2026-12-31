@@ -90,6 +90,7 @@ const adminSidebarItems = [
     children: [
       { label: "Company Policies", href: "/admin/policies" },
       { label: "GURU AI – Knowledge Base", href: "/admin/guru" },
+      { label: "GURU AI – Command Centre", href: "/admin/guru/command-center" },
       { label: "Portfolio", href: "/admin/portfolio" },
     ],
   },
