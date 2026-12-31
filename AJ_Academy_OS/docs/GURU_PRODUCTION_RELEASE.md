@@ -12,7 +12,7 @@ All providers must stay disabled. Do not send messages or trigger external autom
 
 1. Feature branch contains latest `main`, including the CRM switcher and grouped sidebar.
 2. `AJ_Academy_SB/aj_integrations_schema.sql` re-run preserves existing provider flags and connection history.
-3. A recent recoverable backup of `urgqnaxzeffgwfnlbixv` is confirmed in the Supabase dashboard.
+3. A recent recoverable backup of `urgqnaxzeffgwfnlbixv` is confirmed in the Supabase dashboard. As of 31 Dec 2026 the project is on the Free Plan: scheduled backups and PITR are unavailable, and the dashboard reports **No backups**. Do not apply production SQL until a recoverable backup exists.
 4. TypeScript, production build, and security review of the GURU pages/APIs have passed.
 5. Production env already has `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` for this same project. Do not put those values in git.
 
