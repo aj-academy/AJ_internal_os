@@ -229,3 +229,7 @@ GURU AI integration settings (AJ-only, additive)
   App: Admin → Integrations (`/admin/integrations`)
   Setup: AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md
   Verification: AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md (test project only; confirm the project is not production before applying SQL)
+
+Admin / Super Admin sidebar
+  No SQL. Grouped searchable navigation lives in AJ_Academy_OS/app/admin/layout.tsx.
+  Existing page labels and nested submenus are unchanged.

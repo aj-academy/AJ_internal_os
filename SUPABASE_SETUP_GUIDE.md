@@ -2,6 +2,8 @@
 
 **Frontend:** `AJ_Academy_OS` · **Database SQL:** `AJ_Academy_SB`
 
+Admin / Super Admin navigation is grouped and searchable. Existing page labels and submenus are unchanged. Groups: Sales & Counselling, Students & Academics, Projects & Operations, People & HR, Finance, Company Resources, Administration. Dashboard, Reminders & Calendar, and Reports & Analytics stay as top-level pages. The sidebar search filters page names and shows **No pages found** when nothing matches. No extra SQL is required.
+
 ---
 
 ## Step 1 — Create Supabase project
@@ -508,7 +510,7 @@ Run **`aj_guru_knowledge_schema.sql`** on a **test** Supabase project after `sch
 - Creates `aj_guru_knowledge_entries` (`brand` locked to `aj`) and the published-only view `aj_guru_knowledge_published`
 - RLS + grants: **active** `admin` / `super_admin` only
 - Revision column for stale-edit protection
-- App: Admin sidebar **GURU AI – Knowledge Base** → `/admin/guru`
+- App: Admin sidebar **Company Resources → GURU AI – Knowledge Base** → `/admin/guru`
 - Future AI retrieval must read `aj_guru_knowledge_published` only (published rows). This phase does not connect an AI model and does not query BB data
 - Local setup: `AJ_Academy_OS/docs/GURU_KNOWLEDGE_BASE.md`
 - Test verification: `AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md`
@@ -520,7 +522,7 @@ Run **`aj_integrations_schema.sql`** on a **test** Supabase project after `schem
 - Creates `aj_integrations` and `aj_integration_runs` with RLS for **active** `admin` / `super_admin`
 - Seeds n8n, Meta Lead Ads, WhatsApp, Email, Website leads, and AI providers as disabled, test mode on, not connected
 - Stores no API keys
-- App: Admin sidebar **Integrations** → `/admin/integrations`
+- App: Admin sidebar **Administration → Integrations** → `/admin/integrations`
 - Local setup: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md`
 - Test verification: `AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md` (confirm a separate test project before applying SQL)
 
