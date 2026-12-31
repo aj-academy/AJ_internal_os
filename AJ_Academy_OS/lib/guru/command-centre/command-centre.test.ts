@@ -14,6 +14,7 @@ import { publishedKnowledgeSource, setPublishedKnowledgeReaderForTests } from ".
 import { getGuruProviderStatus } from "./providers";
 import { classifyCommand, GURU_CAPABILITY_REGISTRY } from "./registry";
 import { createMemoryCommandCentreStore, setCommandCentreStoreForTests } from "./store";
+import { resetN8nOutboundForTests } from "../../integrations/n8nOutbound";
 
 function resetEnv() {
   delete process.env.OPENAI_API_KEY;
@@ -24,6 +25,7 @@ function resetEnv() {
 
 beforeEach(() => {
   resetEnv();
+  resetN8nOutboundForTests();
   setCommandCentreStoreForTests(createMemoryCommandCentreStore());
   setPublishedKnowledgeReaderForTests(async () => [
     {

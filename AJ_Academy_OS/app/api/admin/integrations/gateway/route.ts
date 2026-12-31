@@ -16,9 +16,10 @@ export async function GET() {
     const { hydrateIntegrationRuntimeSecrets, getCachedN8nSigningSecret } = await import(
       "@/lib/integrations/runtimeSecrets"
     );
-    const { setGatewayHmacOverlay } = await import("@/lib/integrations/gateway/config");
+    const { setN8nCallbackHmacKey } = await import("@/lib/integrations/gateway/config");
     await hydrateIntegrationRuntimeSecrets();
-    setGatewayHmacOverlay(getCachedN8nSigningSecret());
+    const n8nSecret = getCachedN8nSigningSecret();
+    if (n8nSecret) setN8nCallbackHmacKey(n8nSecret);
   } catch {
     // Keep env-only gateway status if configuration tables are unavailable.
   }

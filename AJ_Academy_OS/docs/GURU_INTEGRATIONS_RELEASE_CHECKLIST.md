@@ -19,10 +19,11 @@ Do not rebuild n8n. Do not modify existing business records. Preserve the groupe
 If Command Centre SQL is not yet in production, apply it first:
 
 1. `AJ_Academy_SB/aj_guru_command_centre_schema.sql`
+2. `AJ_Academy_SB/aj_guru_command_release_fixes_schema.sql`
 
 Then re-run:
 
-2. `AJ_Academy_SB/aj_integration_configuration_schema.sql`
+3. `AJ_Academy_SB/aj_integration_configuration_schema.sql`
 
 The configuration migration is additive and re-runnable. It now also:
 
@@ -30,7 +31,7 @@ The configuration migration is additive and re-runnable. It now also:
 - keeps secrets off authenticated grants
 - does not alter `clients` or other business tables
 
-No extra Command Centre tables are required for voice. Transcripts are stored as normal command messages after the employee edits and sends them.
+The release-fixes migration adds `aj_guru_workflow_idempotency` and service-role claim functions. It does not alter business records. Transcripts are stored as normal command messages after the employee edits and sends them.
 
 ## Server env
 

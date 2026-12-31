@@ -32,11 +32,8 @@ export async function GET(request: Request) {
   try {
     const actor = { id: session.user.id, role: session.profile.role || "employee" };
     const sessions = await listCommandCentreSessions(actor);
-    const turn = sessionId ? await loadCommandCentreSession(sessionId) : null;
+    const turn = sessionId ? await loadCommandCentreSession(sessionId, actor) : null;
     if (sessionId && !turn) return NextResponse.json({ error: "Command session not found." }, { status: 404 });
-    if (turn && actor.role === "employee" && turn.session.created_by !== actor.id) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
     return NextResponse.json({ ...commandCentreBootstrap(), sessions, ...(sessionId ? { turn } : {}) });
   } catch (error) {
     return jsonError(error, "Could not load GURU.");

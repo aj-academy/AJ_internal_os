@@ -193,9 +193,10 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
   const correlationId = correlationIdFrom(request);
   try {
     const { hydrateIntegrationRuntimeSecrets, getCachedN8nSigningSecret } = await import("@/lib/integrations/runtimeSecrets");
-    const { setGatewayHmacOverlay } = await import("./config");
+    const { setN8nCallbackHmacKey } = await import("./config");
     await hydrateIntegrationRuntimeSecrets();
-    setGatewayHmacOverlay(getCachedN8nSigningSecret());
+    const n8nSecret = getCachedN8nSigningSecret();
+    if (n8nSecret) setN8nCallbackHmacKey(n8nSecret);
   } catch {
     // Gateway stays on env credentials if the configuration store is unavailable.
   }
@@ -212,7 +213,7 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
           live_writes: config.liveWrites,
           outbound_automation: false,
           n8n: "external",
-          auth_configured: Boolean(config.hmacKey || config.machineToken || config.credentialsJson),
+          auth_configured: Boolean(config.hmacKey || config.n8nCallbackHmacKey || config.machineToken || config.credentialsJson),
         },
       },
       correlationId,

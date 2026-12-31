@@ -7,6 +7,7 @@ import { handleGatewayRequest } from "./dispatch";
 import { buildCanonicalPayload, sha256Hex, signGatewayPayload } from "./hmac";
 import { resetMockStore } from "./mockStore";
 import { setLiveStoreProbeForTests } from "./persistRemote";
+import { setN8nCallbackHmacKey } from "./config";
 
 const HMAC_KEY = "gateway-test-hmac-key";
 const MACHINE_TOKEN = "gateway-test-machine-token";
@@ -21,8 +22,10 @@ function enableGateway() {
   delete process.env.AJ_INTEGRATION_DATA_MODE;
   delete process.env.AJ_INTEGRATION_LIVE_WRITES;
   delete process.env.AJ_INTEGRATION_CREDENTIALS;
+  delete process.env.AJ_N8N_CALLBACK_HMAC_SECRET;
   setLiveDbOverrideForTests(null);
   setLiveStoreProbeForTests(null);
+  setN8nCallbackHmacKey("");
 }
 
 function disableGateway() {
@@ -32,7 +35,9 @@ function disableGateway() {
   delete process.env.AJ_INTEGRATION_DATA_MODE;
   delete process.env.AJ_INTEGRATION_LIVE_WRITES;
   delete process.env.AJ_INTEGRATION_CREDENTIALS;
+  delete process.env.AJ_N8N_CALLBACK_HMAC_SECRET;
   setLiveStoreProbeForTests(null);
+  setN8nCallbackHmacKey("");
 }
 
 function jsonRequest(
@@ -46,6 +51,7 @@ function jsonRequest(
     idempotency?: string;
     nonce?: string;
     token?: string;
+    hmacKey?: string;
   } = {},
 ) {
   const method = init.method || "GET";
@@ -72,7 +78,7 @@ function jsonRequest(
     });
     headers.set("x-aj-timestamp", timestamp);
     headers.set("x-aj-nonce", nonce);
-    headers.set("x-aj-signature", signGatewayPayload(HMAC_KEY, canonical));
+    headers.set("x-aj-signature", signGatewayPayload(init.hmacKey || HMAC_KEY, canonical));
   } else if (auth === "token") {
     headers.set("authorization", `Bearer ${init.token || MACHINE_TOKEN}`);
   }
@@ -564,5 +570,36 @@ describe("n8n website lead intake contract", () => {
       { type: "n8n.callback" },
     );
     assert.equal(report.status, 200);
+  });
+
+  test("n8n callback credentials cannot use full gateway scopes", async () => {
+    const callbackKey = "n8n-callback-only-key";
+    delete process.env.AJ_INTEGRATION_HMAC_SECRET;
+    setN8nCallbackHmacKey(callbackKey);
+
+    const callback = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/n8n/callback", {
+        method: "POST",
+        hmacKey: callbackKey,
+        body: {
+          action: "lead.intake",
+          payload: { lead_name: "Callback Lead", phone: "9000000099" },
+        },
+        idempotency: "n8n-callback-scope-1",
+      }),
+      { type: "n8n.callback" },
+    );
+    assert.equal(callback.status, 201);
+
+    const leads = await handleGatewayRequest(
+      jsonRequest("/api/v1/integrations/leads", {
+        method: "POST",
+        hmacKey: callbackKey,
+        body: { lead_name: "Blocked Lead", phone: "9000000088" },
+        idempotency: "n8n-callback-scope-2",
+      }),
+      { type: "leads.create" },
+    );
+    assert.equal(leads.status, 401);
   });
 });

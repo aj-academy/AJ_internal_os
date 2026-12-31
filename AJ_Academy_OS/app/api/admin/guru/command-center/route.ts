@@ -36,7 +36,12 @@ export async function GET(request: Request) {
       id: session.user.id,
       role: session.profile.role || "admin",
     });
-    const turn = sessionId ? await loadCommandCentreSession(sessionId) : null;
+    const turn = sessionId
+      ? await loadCommandCentreSession(sessionId, {
+          id: session.user.id,
+          role: session.profile.role || "admin",
+        })
+      : null;
     if (sessionId && !turn) {
       return NextResponse.json({ error: "Command session not found." }, { status: 404 });
     }

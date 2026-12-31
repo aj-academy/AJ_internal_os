@@ -136,7 +136,8 @@ describe("Integration configuration security", () => {
     const { getCachedN8nRuntimeConfig, getCachedN8nSigningSecret } = await import("./runtimeSecrets");
     setGatewayHmacOverlay(getCachedN8nSigningSecret());
     const config = getGatewayConfig();
-    assert.equal(config.hmacKey, "n8n-signing-secret");
+    assert.equal(config.hmacKey, "");
+    assert.equal(config.n8nCallbackHmacKey, "n8n-signing-secret");
     assert.equal(config.liveWrites, false);
     assert.equal(config.enabled, false);
     assert.equal(getCachedN8nRuntimeConfig().baseUrl, "https://n8n.example.com");

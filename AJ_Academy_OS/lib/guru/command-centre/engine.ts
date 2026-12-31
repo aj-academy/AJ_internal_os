@@ -4,18 +4,20 @@ import { bbUnavailableMessage, isBirthmarkBrahmaRequest } from "@/lib/guru/comma
 import { publishedKnowledgeSource, readPublishedKnowledge } from "@/lib/guru/command-centre/knowledge";
 import { completeGuruPrompt, getGuruProviderStatus } from "@/lib/guru/command-centre/providers";
 import { getCachedN8nRuntimeConfig } from "@/lib/integrations/runtimeSecrets";
-import { detectIntent } from "@/lib/guru/command-centre/intent";
+import { detectIntent, intentFromPreview, validateActionFields } from "@/lib/guru/command-centre/intent";
 import { canApproveConsequentialActions, canUseCapability, isAdminRole } from "@/lib/guru/command-centre/permissions";
 import { getCapability, suggestedCommands } from "@/lib/guru/command-centre/registry";
 import { buildMockReply, buildProviderPrompt } from "@/lib/guru/command-centre/simulate";
 import { getCommandCentreStore } from "@/lib/guru/command-centre/store";
 import { executeRegisteredN8nWorkflow } from "@/lib/integrations/n8nOutbound";
+import type { GuruCrmActor } from "@/lib/guru/command-centre/actor";
 import type {
   GuruCommandAction,
   GuruCommandDecision,
   GuruCommandExecution,
   GuruCommandMessage,
   GuruCommandSession,
+  GuruIntentResult,
 } from "@/types/guru-command-centre";
 
 export const GURU_COMMAND_MAX = 2000;
@@ -33,39 +35,66 @@ function sessionTitle(command: string): string {
   return command.slice(0, 80) || "New command";
 }
 
-async function dryRunResult(action: GuruCommandAction): Promise<Record<string, unknown>> {
+function actorFrom(input: { actorId: string | null; actorRole?: string }): GuruCrmActor {
+  return { id: input.actorId, role: input.actorRole || "admin" };
+}
+
+function dryRunResult(action: GuruCommandAction): Record<string, unknown> {
   const capability = getCapability(action.capability);
-  const workflow = capability?.n8nWorkflows[0];
-  const outbound =
-    capability?.risk === "workflow" && workflow
-      ? await executeRegisteredN8nWorkflow({
-          workflowKey: workflow,
-          payload: { action_id: action.id, capability: action.capability },
-          idempotencyKey: action.id,
-        })
-      : null;
   return {
     dry_run: true,
     mocked: true,
     live_writes: false,
     outbound_communication: false,
-    workflow_triggered: Boolean(outbound?.workflow_triggered),
+    workflow_triggered: false,
     capability: action.capability,
     crm_apis: capability?.crmApis ?? [],
     n8n_workflows: capability?.n8nWorkflows ?? [],
-    n8n_result: outbound,
+    n8n_result: null,
     preview: action.preview,
-    note: outbound
-      ? `Approved. Dry-run recorded. ${outbound.note}`
-      : "Approved. This phase records a dry-run only. No CRM write, external message, or n8n workflow was executed.",
+    note: "Approved. This phase records a dry-run only. No CRM write, external message, or n8n workflow was executed.",
   };
 }
 
-export async function loadCommandCentreSession(sessionId: string | null): Promise<CommandCentreTurn | null> {
+function workflowPayload(action: GuruCommandAction, intent: GuruIntentResult | null, actorId: string | null): Record<string, unknown> {
+  return {
+    action_id: action.id,
+    capability: action.capability,
+    command: typeof action.preview.command === "string" ? action.preview.command : "",
+    actor_id: actorId,
+    intent: intent
+      ? {
+          action: intent.action,
+          fields: intent.fields,
+          records: intent.records,
+          datetime: intent.datetime,
+          required_fields: intent.required_fields,
+          missing_fields: intent.missing_fields,
+        }
+      : null,
+    crm_apis: getCapability(action.capability)?.crmApis ?? [],
+    n8n_workflow: getCapability(action.capability)?.n8nWorkflows[0] ?? null,
+  };
+}
+
+async function pendingIntentForSession(sessionId: string): Promise<GuruIntentResult | null> {
+  const actions = await getCommandCentreStore().listActions(sessionId);
+  const latest = actions[0];
+  if (!latest) return null;
+  const intent = intentFromPreview(latest.preview);
+  if (intent && (intent.missing_fields.length > 0 || intent.records.length > 1)) return intent;
+  return null;
+}
+
+export async function loadCommandCentreSession(
+  sessionId: string | null,
+  actor?: GuruCrmActor | null,
+): Promise<CommandCentreTurn | null> {
   if (!sessionId) return null;
   const store = getCommandCentreStore();
   const session = await store.getSession(sessionId);
   if (!session) return null;
+  if (actor && !isAdminRole(actor.role) && session.created_by !== actor.id) return null;
   return {
     session,
     messages: await store.listMessages(sessionId),
@@ -97,6 +126,7 @@ export async function submitCommand(input: {
 
   const store = getCommandCentreStore();
   const role = input.actorRole || "admin";
+  const actor = actorFrom(input);
   let session: GuruCommandSession | null = null;
   if (typeof input.sessionId === "string" && input.sessionId) {
     if (!isValidUuid(input.sessionId)) return { ok: false, status: 400, error: "session_id must be a UUID." };
@@ -109,7 +139,8 @@ export async function submitCommand(input: {
     session = await store.createSession({ title: sessionTitle(command), createdBy: input.actorId });
   }
 
-  const intent = await detectIntent(command, role);
+  const pending = await pendingIntentForSession(session.id);
+  const intent = await detectIntent(command, role, { actor, pending });
   if (intent.company === "bb") {
     return { ok: false, status: 403, error: bbUnavailableMessage() };
   }
@@ -118,7 +149,7 @@ export async function submitCommand(input: {
     return { ok: false, status: 403, error: "This role cannot run that workflow." };
   }
   const knowledge = await readPublishedKnowledge(capability.knowledgeCategories);
-  const snapshot = await readCrmSnapshot();
+  const snapshot = await readCrmSnapshot(actor);
   const mock = buildMockReply(command, capability, knowledge, snapshot);
   const completion = await completeGuruPrompt(
     buildProviderPrompt(command, capability, knowledge, snapshot),
@@ -164,6 +195,7 @@ export async function submitCommand(input: {
       mocked: completion.mocked || snapshot.mocked,
       approval_required: capability.requiresApproval,
       intent,
+      fields_validated: validateActionFields(intent).ok,
     },
     risk: capability.risk,
     requiresApproval: capability.requiresApproval,
@@ -190,7 +222,7 @@ export async function submitCommand(input: {
   }
 
   await store.touchSession(session.id, sessionTitle(command));
-  const turn = await loadCommandCentreSession(session.id);
+  const turn = await loadCommandCentreSession(session.id, actor);
   if (!turn) return { ok: false, status: 500, error: "Command session could not be reloaded." };
   return { ok: true, turn: { ...turn, mocked: completion.mocked } };
 }
@@ -212,6 +244,7 @@ export async function decideCommandAction(input: {
   const action = await store.getAction(actionId);
   if (!action) return { ok: false, status: 404, error: "Proposed action not found." };
   const role = input.actorRole || "admin";
+  const actor = actorFrom(input);
   if (decision === "approve" && action.requires_approval && !canApproveConsequentialActions(role)) {
     return { ok: false, status: 403, error: "Admin approval is required for this action." };
   }
@@ -220,15 +253,48 @@ export async function decideCommandAction(input: {
     return { ok: false, status: 403, error: "You can only decide your own conversations." };
   }
 
+  const intent = intentFromPreview(action.preview);
+  if (decision === "approve") {
+    const validated = validateActionFields(intent);
+    if (!validated.ok) {
+      return { ok: false, status: 409, error: validated.error || "Required fields are not validated." };
+    }
+  }
+
   const decided = await store.decideAction({
     actionId,
     decision,
     actorId: input.actorId,
-    result: await dryRunResult(action),
+    result: dryRunResult(action),
   });
   if (!decided.ok) return decided;
 
-  const turn = await loadCommandCentreSession(decided.sessionId);
+  if (decision === "approve" && !decided.idempotent) {
+    const capability = getCapability(action.capability);
+    const workflow = capability?.n8nWorkflows[0];
+    if (capability?.risk === "workflow" && workflow) {
+      const outbound = await executeRegisteredN8nWorkflow({
+        workflowKey: workflow,
+        payload: workflowPayload(action, intent, input.actorId),
+        idempotencyKey: action.id,
+        actionId: action.id,
+      });
+      await store.updateExecution(action.id, {
+        status: outbound.status,
+        mocked: outbound.mocked,
+        workflow_triggered: outbound.workflow_triggered,
+        result: {
+          ...dryRunResult(action),
+          workflow_triggered: outbound.workflow_triggered,
+          n8n_result: outbound,
+          note: `Approved. Dry-run recorded. ${outbound.note}`,
+        },
+        safe_error: outbound.status === "failed" ? outbound.note : null,
+      });
+    }
+  }
+
+  const turn = await loadCommandCentreSession(decided.sessionId, actor);
   if (!turn) return { ok: false, status: 500, error: "Command session could not be reloaded." };
   return { ok: true, turn };
 }

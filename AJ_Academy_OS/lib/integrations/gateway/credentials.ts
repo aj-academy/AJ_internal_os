@@ -24,6 +24,15 @@ function parseScopes(value: unknown): GatewayScope[] {
   return value.map((item) => String(item).trim()).filter(isGatewayScope);
 }
 
+export const N8N_CALLBACK_SCOPES: GatewayScope[] = [
+  "n8n.callback",
+  "leads.write",
+  "followups.write",
+  "tasks.write",
+  "activities.write",
+  "reports.read",
+];
+
 export function loadMachineCredentials(): MachineCredential[] {
   const config = getGatewayConfig();
   const rows: MachineCredential[] = [];
@@ -44,6 +53,16 @@ export function loadMachineCredentials(): MachineCredential[] {
       brand: "aj",
       tokenSha256: sha256Hex(config.hmacKey),
       scopes: [...ALL_GATEWAY_SCOPES],
+      enabled: true,
+    });
+  }
+
+  if (config.n8nCallbackHmacKey) {
+    rows.push({
+      id: "n8n-callback",
+      brand: "aj",
+      tokenSha256: sha256Hex(config.n8nCallbackHmacKey),
+      scopes: [...N8N_CALLBACK_SCOPES],
       enabled: true,
     });
   }
@@ -96,9 +115,21 @@ export function findHmacCredential(): MachineCredential | null {
   };
 }
 
+export function findN8nCallbackCredential(): MachineCredential | null {
+  const config = getGatewayConfig();
+  if (!config.n8nCallbackHmacKey) return null;
+  return loadMachineCredentials().find((row) => row.id === "n8n-callback") ?? {
+    id: "n8n-callback",
+    brand: "aj",
+    tokenSha256: sha256Hex(config.n8nCallbackHmacKey),
+    scopes: [...N8N_CALLBACK_SCOPES],
+    enabled: true,
+  };
+}
+
 export function publicCredentialSummaries() {
   return loadMachineCredentials()
-    .filter((row) => row.id !== "legacy-hmac" && row.id !== "legacy-token")
+    .filter((row) => row.id !== "legacy-hmac" && row.id !== "legacy-token" && row.id !== "n8n-callback")
     .map((row) => ({
       id: row.id,
       brand: row.brand,

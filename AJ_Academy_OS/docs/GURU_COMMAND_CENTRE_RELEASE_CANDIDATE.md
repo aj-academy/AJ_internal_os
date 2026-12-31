@@ -10,7 +10,7 @@ Keep these disabled throughout:
 - AI provider calls (`GURU_LIVE_PROVIDER_CALLS` unset)
 - CRM writes (`AJ_INTEGRATION_LIVE_WRITES` unset)
 - External communications and outbound automation
-- n8n workflow execution
+- n8n workflow execution (`AJ_INTEGRATION_OUTBOUND_AUTOMATION` unset)
 - Birthmark Brahma Command Centre execution
 
 Do not rebuild n8n. Do not modify existing business records. Preserve the AJ/BB CRM switcher, Knowledge Base, Integration Gateway, and hosted n8n workflows.
@@ -21,13 +21,16 @@ Do not rebuild n8n. Do not modify existing business records. Preserve the AJ/BB 
 2. The feature branch still contains the existing Knowledge Base, Integrations dashboard, CRM gateway, grouped sidebar, and AJ/BB CRM switcher.
 3. Command Centre tests, gateway tests, SQL verification, TypeScript, and the production build have passed.
 
-## Additive migration
+## Additive migrations
 
-Apply only this new file after the Knowledge Base schema already present in production:
+If Command Centre SQL is not yet in production, apply it first:
 
-**`AJ_Academy_SB/aj_guru_command_centre_schema.sql`**
+1. **`AJ_Academy_SB/aj_guru_command_centre_schema.sql`**
+2. **`AJ_Academy_SB/aj_guru_command_release_fixes_schema.sql`**
 
-It creates:
+If Command Centre SQL is already present, apply only the release-fixes file.
+
+The first file creates:
 
 - `aj_guru_command_sessions`
 - `aj_guru_command_messages`
@@ -36,9 +39,13 @@ It creates:
 - unique execution per action
 - `aj_guru_command_decide_action(uuid, text, uuid, jsonb)` executable only by `service_role`
 
-It does **not** alter `clients`, Knowledge Base rows, integration flags, gateway tables, or BB data.
+The release-fixes file creates:
 
-Re-running the file is safe. It does not rewrite existing Command Centre history.
+- `aj_guru_workflow_idempotency`
+- `aj_guru_claim_workflow_idempotency(text, text, uuid)`
+- `aj_guru_complete_workflow_idempotency(text, text, boolean, jsonb)`
+
+Both files are additive, re-runnable, and AJ-only. They do **not** alter `clients`, Knowledge Base rows, integration flags, gateway tables, or BB data.
 
 ## Read-only pre-check
 
@@ -48,7 +55,8 @@ select to_regclass('public.aj_guru_knowledge_entries') as guru_entries,
        to_regclass('public.aj_integrations') as integrations,
        to_regclass('public.aj_integration_idempotency') as gateway_idempotency,
        to_regclass('public.clients') as clients,
-       to_regclass('public.aj_guru_command_sessions') as command_sessions;
+       to_regclass('public.aj_guru_command_sessions') as command_sessions,
+       to_regclass('public.aj_guru_workflow_idempotency') as workflow_idempotency;
 ```
 
 Record `select count(*) from public.clients;` before and after the migration. The count must stay the same.
@@ -56,31 +64,57 @@ Record `select count(*) from public.clients;` before and after the migration. Th
 ## Apply
 
 1. Confirm the backup.
-2. In the SQL Editor, run `AJ_Academy_SB/aj_guru_command_centre_schema.sql`.
-3. Confirm:
+2. In the SQL Editor, run `AJ_Academy_SB/aj_guru_command_centre_schema.sql` if those tables are missing.
+3. Run `AJ_Academy_SB/aj_guru_command_release_fixes_schema.sql`.
+4. If integration configuration is not yet in production, also run `AJ_Academy_SB/aj_integration_configuration_schema.sql`.
+5. Confirm:
 
 ```sql
 select to_regclass('public.aj_guru_command_sessions') as sessions,
        to_regclass('public.aj_guru_command_messages') as messages,
        to_regclass('public.aj_guru_command_actions') as actions,
        to_regclass('public.aj_guru_command_executions') as executions,
-       to_regprocedure('public.aj_guru_command_decide_action(uuid,text,uuid,jsonb)') as decide_action;
+       to_regclass('public.aj_guru_workflow_idempotency') as workflow_idempotency,
+       to_regprocedure('public.aj_guru_command_decide_action(uuid,text,uuid,jsonb)') as decide_action,
+       to_regprocedure('public.aj_guru_claim_workflow_idempotency(text,text,uuid)') as claim_workflow;
 
 select has_table_privilege('authenticated', 'public.aj_guru_command_actions', 'INSERT') as auth_action_insert,
        has_table_privilege('authenticated', 'public.aj_guru_command_executions', 'INSERT') as auth_execution_insert,
+       has_table_privilege('authenticated', 'public.aj_guru_workflow_idempotency', 'SELECT') as auth_workflow_select,
        has_function_privilege('authenticated', 'public.aj_guru_command_decide_action(uuid,text,uuid,jsonb)', 'EXECUTE') as auth_decide,
-       has_function_privilege('service_role', 'public.aj_guru_command_decide_action(uuid,text,uuid,jsonb)', 'EXECUTE') as service_decide;
+       has_function_privilege('service_role', 'public.aj_guru_command_decide_action(uuid,text,uuid,jsonb)', 'EXECUTE') as service_decide,
+       has_function_privilege('authenticated', 'public.aj_guru_claim_workflow_idempotency(text,text,uuid)', 'EXECUTE') as auth_claim,
+       has_function_privilege('service_role', 'public.aj_guru_claim_workflow_idempotency(text,text,uuid)', 'EXECUTE') as service_claim;
 ```
 
-Expect action/execution insert and authenticated decide to be false, and service-role decide to be true.
+Expect authenticated action/execution insert, workflow select, decide, and claim to be false. Expect service-role decide and claim to be true.
 
-## Deploy
+## Production deployment
 
-1. Deploy the release-candidate commit only after the migration succeeds.
-2. Keep `GURU_LIVE_PROVIDER_CALLS`, `AJ_INTEGRATION_GATEWAY_ENABLED`, `AJ_INTEGRATION_LIVE_WRITES`, and outbound automation unset.
-3. Sign in as an active admin and open `/admin/guru/command-center`.
-4. Confirm suggested commands produce mock results, approval is required for WhatsApp/email/workflow actions, and Approve records one dry-run.
+Do this only after explicit release approval.
+
+1. Confirm a recoverable backup of `urgqnaxzeffgwfnlbixv`.
+2. Apply the additive SQL in the order above. Do not edit `clients` or other business tables.
+3. Deploy the release-candidate commit from `feat/guru-command-centre`. Do not merge unless separately approved.
+4. Set host env only:
+   - `AJ_INTEGRATION_SECRETS_KEY` if stored provider secrets are used
+   - keep `GURU_LIVE_PROVIDER_CALLS`, `AJ_INTEGRATION_GATEWAY_ENABLED`, `AJ_INTEGRATION_LIVE_WRITES`, and `AJ_INTEGRATION_OUTBOUND_AUTOMATION` unset
+   - keep `AJ_INTEGRATION_HMAC_SECRET` as the full gateway credential; the n8n signing secret is callback-only
+5. Sign in as an active admin and open `/admin/guru/command-center`.
+6. Sign in as an employee and open `/employee/guru`.
+7. Confirm:
+   - suggested commands produce mock results
+   - WhatsApp/email/workflow actions require approval
+   - Approve records one dry-run and does not trigger n8n while outbound automation is off
+   - Reject, cancel, duplicate approve, and a conflicting decision do not trigger a workflow
+   - incomplete lead commands cannot be approved until name and phone are supplied
+   - Tamil, English, and Tanglish follow-ups keep the pending intent
+   - employees see only their assigned CRM records and their own conversation history
+   - Hold to talk starts on press and stops on release, cancel, Escape, or leaving the page
+   - microphone permission denial shows an error and does not keep the mic open
+   - Play reply uses Tamil, Hindi, or English speech language from the reply text
+8. Re-check `select count(*) from public.clients;` and confirm it is unchanged.
 
 ## Recovery
 
-Drop only the objects listed at the bottom of `aj_guru_command_centre_schema.sql`. Restore the whole database only if CRM data was actually changed. This migration is not supposed to change existing business records.
+Drop only the objects listed at the bottom of `aj_guru_command_release_fixes_schema.sql` and `aj_guru_command_centre_schema.sql`. Restore the whole database only if CRM data was actually changed. These migrations are not supposed to change existing business records.

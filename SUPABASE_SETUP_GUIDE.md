@@ -517,12 +517,13 @@ Run **`aj_guru_knowledge_schema.sql`** after `schema.sql`. Confirm a recoverable
 
 ### GURU AI Command Centre (admin, AJ-only)
 
-Run **`aj_guru_command_centre_schema.sql`** after `aj_guru_knowledge_schema.sql`. Confirm a recoverable backup before applying it to the live AJ project `urgqnaxzeffgwfnlbixv`. Do not apply this SQL until production migration is explicitly approved.
+Run **`aj_guru_command_centre_schema.sql`** after `aj_guru_knowledge_schema.sql`. Then run **`aj_guru_command_release_fixes_schema.sql`**. Confirm a recoverable backup before applying either file to the live AJ project `urgqnaxzeffgwfnlbixv`. Do not apply this SQL until production migration is explicitly approved.
 
 - Creates AJ-only command sessions, messages, proposed actions, approvals, and execution records
 - RLS: **active** `admin` / `super_admin`; Command Centre reads `aj_guru_knowledge_published` only
 - Action and execution writes are limited to the guarded server-side `service_role`
 - Approval decisions use `aj_guru_command_decide_action`, which is atomic, idempotent, and executable only by `service_role`
+- `aj_guru_command_release_fixes_schema.sql` adds persistent n8n workflow idempotency claims, executable only by `service_role`
 - Provider calls stay disabled until OpenAI/Grok credentials are configured and `GURU_LIVE_PROVIDER_CALLS=true`
 - Human approval is required before external communication, CRM writes, or n8n workflow execution; this phase records dry-runs only
 - App: Admin sidebar **Company Resources → GURU AI – Command Centre** → `/admin/guru/command-center`

@@ -6,9 +6,10 @@ Admin conversational workspace at `/admin/guru/command-center`. This phase orche
 
 1. Confirm the target is the AJ project `urgqnaxzeffgwfnlbixv` and that a recent recoverable backup exists.
 2. After `schema.sql` and `aj_guru_knowledge_schema.sql`, run **`AJ_Academy_SB/aj_guru_command_centre_schema.sql`**.
-3. Confirm tables exist: `aj_guru_command_sessions`, `aj_guru_command_messages`, `aj_guru_command_actions`, `aj_guru_command_executions`.
-4. Confirm `aj_guru_command_decide_action` is executable only by `service_role`.
-5. Do **not** apply this SQL until production migration is explicitly approved.
+3. Then run **`AJ_Academy_SB/aj_guru_command_release_fixes_schema.sql`** for persistent workflow idempotency.
+4. Confirm tables exist: `aj_guru_command_sessions`, `aj_guru_command_messages`, `aj_guru_command_actions`, `aj_guru_command_executions`, `aj_guru_workflow_idempotency`.
+5. Confirm `aj_guru_command_decide_action` and `aj_guru_claim_workflow_idempotency` are executable only by `service_role`.
+6. Do **not** apply this SQL until production migration is explicitly approved.
 
 The script is additive and AJ-only (`brand = 'aj'`). RLS allows **active** `admin` / `super_admin` users to read Command Centre rows. Action and execution writes are limited to the guarded server-side service role. Approval decisions are atomic and idempotent: concurrent approvals cannot create duplicate executions. No BB tables are created.
 
@@ -24,7 +25,9 @@ The script is additive and AJ-only (`brand = 'aj'`). RLS allows **active** `admi
 - Push-to-talk voice plus typed commands. Tamil, English, Tanglish, Hindi, and mixed sentences are accepted. The microphone records only while the user holds the button.
 - Structured intent detection maps the request to a registered workflow. Missing names, phones, or dates trigger a clarification. GURU does not invent contact details.
 - Capabilities include lead create/search, college visits, counselling updates, follow-up reminders, task assignment, reports, WhatsApp/email drafts, proposals, and registered n8n workflow requests.
-- Employees use `/employee/guru` with their own conversation history and cannot approve consequential actions. Admins continue to use `/admin/guru/command-center`.
+- Employees use `/employee/guru` with their own conversation history and assigned CRM records only. They cannot approve consequential actions. Admins continue to use `/admin/guru/command-center`.
+- Follow-up replies keep the pending intent and missing fields across Tamil, English, and Tanglish. Approval stays blocked until required fields are validated on the server.
+- n8n workflows run only after a successful atomic admin approval. Reject, cancel, duplicate, and conflicting decisions never trigger a workflow.
 - OpenAI, Grok, and Gemini adapters are server-side. The selected default provider is used only when that provider is enabled, connected, and `GURU_LIVE_PROVIDER_CALLS=true`. Mock stays mock. A disconnected default is never silently replaced by another paid provider.
 - Human approval is required before external communication, CRM modification, or workflow execution.
 - After approval, live CRM writes and outbound n8n calls stay off unless later flags are enabled. Duplicate workflow execution is ignored.

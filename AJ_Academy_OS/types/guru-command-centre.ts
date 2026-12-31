@@ -116,12 +116,22 @@ export type GuruProviderStatus = {
   active_provider: "openai" | "grok" | "gemini" | "mock";
 };
 
+export type GuruIntentFields = {
+  name?: string;
+  phone?: string;
+  query?: string;
+  college_name?: string;
+  lead?: string;
+  task?: string;
+};
+
 export type GuruIntentResult = {
   action: GuruCommandCapability;
   company: "aj" | "bb";
   records: Array<{ id: string; name: string; phone?: string }>;
   required_fields: string[];
   missing_fields: string[];
+  fields: GuruIntentFields;
   datetime: { date: string; timezone: "Asia/Kolkata" } | null;
   requires_approval: boolean;
   crm_api: string | null;

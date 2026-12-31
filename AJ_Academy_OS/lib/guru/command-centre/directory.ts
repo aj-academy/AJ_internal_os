@@ -1,12 +1,14 @@
-import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
+import { employeeAssignedTo, isAdminActor, type GuruCrmActor } from "@/lib/guru/command-centre/actor";
 
 export type GuruDirectoryRecord = {
   id: string;
   name: string;
   phone: string;
+  assigned_to?: string | null;
 };
 
-type DirectoryReader = () => Promise<GuruDirectoryRecord[]>;
+type DirectoryReader = (actor?: GuruCrmActor | null) => Promise<GuruDirectoryRecord[]>;
 
 let directoryOverride: DirectoryReader | null = null;
 
@@ -14,19 +16,31 @@ export function setCrmDirectoryReaderForTests(reader: DirectoryReader | null) {
   directoryOverride = reader;
 }
 
-export async function readCrmDirectory(): Promise<GuruDirectoryRecord[]> {
-  if (directoryOverride) return directoryOverride();
+export function scopeDirectoryRecords(records: GuruDirectoryRecord[], actor?: GuruCrmActor | null): GuruDirectoryRecord[] {
+  if (!actor || isAdminActor(actor)) return records;
+  if (!actor.id) return [];
+  return records.filter((row) => row.assigned_to === actor.id);
+}
+
+export async function readCrmDirectory(actor?: GuruCrmActor | null): Promise<GuruDirectoryRecord[]> {
+  if (directoryOverride) return scopeDirectoryRecords(await directoryOverride(actor), actor);
   try {
-    const admin = createAdminClient();
-    const { data, error } = await admin.from("clients").select("id,name,phone").limit(500);
+    const supabase = await createClient();
+    let query = supabase.from("clients").select("id,name,phone,assigned_to").limit(500);
+    const assignedTo = employeeAssignedTo(actor);
+    if (actor && !isAdminActor(actor) && !actor.id) return [];
+    if (assignedTo) query = query.eq("assigned_to", assignedTo);
+    const { data, error } = await query;
     if (error || !data) return [];
-    return data
+    const records = data
       .map((row) => ({
         id: typeof row.id === "string" ? row.id : "",
         name: typeof row.name === "string" ? row.name : "",
         phone: typeof row.phone === "string" ? row.phone : "",
+        assigned_to: typeof row.assigned_to === "string" ? row.assigned_to : null,
       }))
       .filter((row) => row.id && row.name);
+    return scopeDirectoryRecords(records, actor);
   } catch {
     return [];
   }

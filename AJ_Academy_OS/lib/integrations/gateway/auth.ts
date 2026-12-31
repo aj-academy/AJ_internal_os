@@ -1,5 +1,5 @@
 import { getGatewayConfig, isGatewayAuthConfigured, GATEWAY_MAX_SKEW_SECONDS } from "./config";
-import { findCredentialByToken, findHmacCredential, type MachineCredential } from "./credentials";
+import { findCredentialByToken, findHmacCredential, findN8nCallbackCredential, type MachineCredential } from "./credentials";
 import { verifyGatewaySignature } from "./hmac";
 import { rememberNonce } from "./persistRemote";
 import { hasScope, requiredScopeForAction, requiredScopeForN8nAction, type GatewayScope } from "./scopes";
@@ -12,6 +12,10 @@ function bearerToken(request: Request): string {
   const header = request.headers.get("authorization") || "";
   const match = header.match(/^Bearer\s+(.+)$/i);
   return match?.[1]?.trim() || "";
+}
+
+function isN8nAction(action: string): boolean {
+  return action === "n8n.callback" || action === "n8n.events";
 }
 
 export async function authenticateGatewayRequest(
@@ -34,11 +38,7 @@ export async function authenticateGatewayRequest(
   let mode: "hmac" | "token" = "hmac";
 
   if (signature || timestamp || nonce) {
-    if (!config.hmacKey) {
-      return { ok: false, status: 401, error: "HMAC authentication is not configured." };
-    }
-    const verified = verifyGatewaySignature({
-      hmacKey: config.hmacKey,
+    const verifyInput = {
       method: request.method,
       path: url.pathname,
       query: url.search,
@@ -46,13 +46,22 @@ export async function authenticateGatewayRequest(
       nonce,
       rawBody,
       signature,
-    });
+    };
+    let verified: { ok: true } | { ok: false; error: string } = { ok: false, error: "HMAC authentication is not configured." };
+    if (config.hmacKey) {
+      verified = verifyGatewaySignature({ ...verifyInput, hmacKey: config.hmacKey });
+      if (verified.ok) credential = findHmacCredential();
+    }
+    if (!credential && isN8nAction(action) && config.n8nCallbackHmacKey) {
+      verified = verifyGatewaySignature({ ...verifyInput, hmacKey: config.n8nCallbackHmacKey });
+      if (verified.ok) credential = findN8nCallbackCredential();
+    }
     if (!verified.ok) return { ok: false, status: 401, error: verified.error };
+    if (!credential) return { ok: false, status: 401, error: "Invalid integration credential." };
     const expiresAt = (Number(timestamp) + GATEWAY_MAX_SKEW_SECONDS) * 1000;
     if (!(await rememberNonce(nonce, expiresAt))) {
       return { ok: false, status: 401, error: "Nonce has already been used." };
     }
-    credential = findHmacCredential();
     mode = "hmac";
   } else if (token) {
     credential = findCredentialByToken(token);

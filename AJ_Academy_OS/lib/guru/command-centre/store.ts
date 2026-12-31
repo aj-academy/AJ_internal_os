@@ -52,6 +52,10 @@ export type CommandCentreStore = {
     createdBy: string | null;
   }): Promise<GuruCommandExecution>;
   listExecutions(sessionId: string): Promise<GuruCommandExecution[]>;
+  updateExecution(
+    actionId: string,
+    patch: Partial<Pick<GuruCommandExecution, "status" | "mocked" | "workflow_triggered" | "result" | "safe_error">>,
+  ): Promise<GuruCommandExecution | null>;
   decideAction(input: {
     actionId: string;
     decision: GuruCommandDecision;
@@ -207,6 +211,15 @@ function createMemoryStore(): CommandCentreStore {
     async listExecutions(sessionId) {
       return [...(executions.get(sessionId) ?? [])];
     },
+    async updateExecution(actionId, patch) {
+      const row = [...executions.values()].flat().find((item) => item.action_id === actionId);
+      if (!row) return null;
+      Object.assign(row, patch, {
+        live_writes: false,
+        outbound_communication: false,
+      });
+      return row;
+    },
     async decideAction(input) {
       return withActionLock(input.actionId, async () => {
         const action = actions.get(input.actionId);
@@ -321,7 +334,7 @@ function asExecution(row: Record<string, unknown>): GuruCommandExecution {
     mocked: row.mocked !== false,
     live_writes: false,
     outbound_communication: false,
-    workflow_triggered: false,
+    workflow_triggered: row.workflow_triggered === true,
     result: row.result && typeof row.result === "object" ? (row.result as Record<string, unknown>) : {},
     safe_error: typeof row.safe_error === "string" ? row.safe_error : null,
     created_by: typeof row.created_by === "string" ? row.created_by : null,
@@ -490,6 +503,21 @@ function createSupabaseStore(): CommandCentreStore {
       await assertOk(error, "Could not load execution records.");
       return (data ?? []).map((row) => asExecution(row as Record<string, unknown>));
     },
+    async updateExecution(actionId, patch) {
+      const { data, error } = await admin
+        .from("aj_guru_command_executions")
+        .update({
+          ...patch,
+          live_writes: false,
+          outbound_communication: false,
+        })
+        .eq("action_id", actionId)
+        .eq("brand", "aj")
+        .select("*")
+        .maybeSingle();
+      await assertOk(error, "Could not update execution record.");
+      return data ? asExecution(data as Record<string, unknown>) : null;
+    },
     async decideAction(input) {
       const actorId = input.actorId && isValidUuid(input.actorId) ? input.actorId : null;
       const { data, error } = await admin.rpc("aj_guru_command_decide_action", {
@@ -537,8 +565,8 @@ export function getCommandCentreStore(): CommandCentreStore {
 
 export function commandCentreTableMissingMessage(errorMessage: string | undefined): string | null {
   const message = errorMessage ?? "";
-  if (/aj_guru_command_|schema cache|does not exist|Could not find the table/i.test(message)) {
-    return "Command Centre tables are missing. Run AJ_Academy_SB/aj_guru_command_centre_schema.sql after the Knowledge Base SQL, then reload.";
+  if (/aj_guru_command_|aj_guru_workflow_|schema cache|does not exist|Could not find the table/i.test(message)) {
+    return "Command Centre tables are missing. Run AJ_Academy_SB/aj_guru_command_centre_schema.sql and AJ_Academy_SB/aj_guru_command_release_fixes_schema.sql after the Knowledge Base SQL, then reload.";
   }
   return null;
 }

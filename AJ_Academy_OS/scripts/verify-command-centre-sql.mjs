@@ -50,10 +50,14 @@ function scalar(sql) {
 
 const schemaPath = new URL("../../AJ_Academy_SB/aj_guru_command_centre_schema.sql", import.meta.url);
 const schemaFile = decodeURIComponent(schemaPath.pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+const fixesPath = new URL("../../AJ_Academy_SB/aj_guru_command_release_fixes_schema.sql", import.meta.url);
+const fixesFile = decodeURIComponent(fixesPath.pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 
 const clientsBefore = scalar("select count(*) from public.clients;");
 runFile(schemaFile);
 runFile(schemaFile);
+runFile(fixesFile);
+runFile(fixesFile);
 
 const actionInsert = scalar("select has_table_privilege('authenticated', 'public.aj_guru_command_actions', 'INSERT');");
 const actionUpdate = scalar("select has_table_privilege('authenticated', 'public.aj_guru_command_actions', 'UPDATE');");
@@ -118,6 +122,21 @@ if (authInsert.status === 0) {
   throw new Error("Authenticated role was able to insert a command action.");
 }
 
+const claimSql = `set role service_role; select public.aj_guru_claim_workflow_idempotency('sql-verify-key', 'website-lead-intake', null);`;
+await Promise.all([runAsync(claimSql), runAsync(claimSql), runAsync(claimSql)]);
+const claimCount = scalar("select count(*) from public.aj_guru_workflow_idempotency where idempotency_key = 'sql-verify-key';");
+if (claimCount !== "1") {
+  throw new Error(`Expected one workflow idempotency claim, got ${claimCount}`);
+}
+const completeSql = `set role service_role; select public.aj_guru_complete_workflow_idempotency('sql-verify-key', 'blocked', false, '{"status":"blocked"}'::jsonb);`;
+scalar(completeSql);
+const claimAuth = scalar(
+  "select has_function_privilege('authenticated', 'public.aj_guru_claim_workflow_idempotency(text,text,uuid)', 'EXECUTE');",
+);
+if (claimAuth !== "f") {
+  throw new Error("Authenticated role can execute workflow idempotency claims.");
+}
+
 const clientsAfter = scalar("select count(*) from public.clients;");
 if (clientsBefore !== clientsAfter) {
   throw new Error(`Client count changed from ${clientsBefore} to ${clientsAfter}.`);
@@ -133,6 +152,7 @@ console.log(
       authenticated_action_insert: actionInsert,
       authenticated_execution_insert: executionInsert,
       service_role_decide: functionService,
+      workflow_claims: claimCount,
     },
     null,
     2,
