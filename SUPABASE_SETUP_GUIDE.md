@@ -2,6 +2,8 @@
 
 **Frontend:** `AJ_Academy_OS` · **Database SQL:** `AJ_Academy_SB`
 
+Admin / Super Admin navigation is grouped and searchable. Existing page labels and submenus are unchanged. Groups: Sales & Counselling, Students & Academics, Projects & Operations, People & HR, Finance, Company Resources, Administration. Dashboard, Reminders & Calendar, and Reports & Analytics stay as top-level pages. The sidebar search filters page names and shows **No pages found** when nothing matches. No extra SQL is required.
+
 ---
 
 ## Step 1 — Create Supabase project

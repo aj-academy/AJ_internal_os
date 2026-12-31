@@ -79,7 +79,7 @@ export function DashboardLayout({
         <div
           className={[
             "hidden lg:fixed lg:inset-y-0 lg:z-30 lg:block lg:p-3 lg:pr-0 lg:transition-all lg:duration-200 lg:ease-out xl:p-4 xl:pr-0",
-            collapsed ? "lg:w-[88px]" : "lg:w-[268px]",
+            collapsed ? "lg:w-[88px]" : "lg:w-[300px]",
           ].join(" ")}
         >
           <Sidebar
@@ -93,7 +93,7 @@ export function DashboardLayout({
         <div
           className={[
             "min-w-0 lg:pr-3 lg:transition-all lg:duration-200 lg:ease-out xl:pr-4",
-            collapsed ? "lg:pl-[88px]" : "lg:pl-[268px]",
+            collapsed ? "lg:pl-[88px]" : "lg:pl-[300px]",
           ].join(" ")}
         >
           <Topbar
@@ -113,7 +113,7 @@ export function DashboardLayout({
         <SheetContent
           side="left"
           showCloseButton={false}
-          className="h-[100dvh] max-h-[100dvh] w-[min(100vw,300px)] max-w-[100vw] border-none bg-transparent p-0 shadow-none"
+          className="h-[100dvh] max-h-[100dvh] w-[min(100vw,320px)] max-w-[100vw] border-none bg-transparent p-0 shadow-none"
         >
           <div className="relative flex h-full min-h-0 flex-col p-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))]">
             <SheetClose

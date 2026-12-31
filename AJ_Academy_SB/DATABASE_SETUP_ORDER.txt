@@ -214,3 +214,7 @@ STUDENT IMPORT (portal profiles — not CRM Student Master)
   API: GET /api/lms/tests/question-template?format=xlsx|csv
        POST /api/lms/tests/import-parse (multipart file or JSON { gforms_url })
   Audit: LMS_MODULE_AUDIT.md at repo root.
+
+Admin / Super Admin sidebar
+  No SQL. Grouped searchable navigation lives in AJ_Academy_OS/app/admin/layout.tsx.
+  Existing page labels and nested submenus are unchanged.
