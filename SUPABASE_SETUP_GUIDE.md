@@ -505,7 +505,7 @@ Legacy URL `/admin/client-lead-master` redirects to `/admin/student-master`. Tab
 
 ### GURU AI Knowledge Base (admin, AJ-only)
 
-Run **`aj_guru_knowledge_schema.sql`** on a **test** Supabase project after `schema.sql`. Do not apply it to production until this feature is signed off.
+Run **`aj_guru_knowledge_schema.sql`** after `schema.sql`. Confirm a recoverable backup before applying it to the live AJ project `urgqnaxzeffgwfnlbixv`.
 
 - Creates `aj_guru_knowledge_entries` (`brand` locked to `aj`) and the published-only view `aj_guru_knowledge_published`
 - RLS + grants: **active** `admin` / `super_admin` only
@@ -517,13 +517,13 @@ Run **`aj_guru_knowledge_schema.sql`** on a **test** Supabase project after `sch
 
 ### GURU AI integration settings (admin, AJ-only)
 
-Run **`aj_integrations_schema.sql`** on a **test** Supabase project after `schema.sql`. Do not apply it to production until this feature is signed off.
+Run **`aj_integrations_schema.sql`** after `schema.sql`. Confirm a recoverable backup before applying it to the live AJ project `urgqnaxzeffgwfnlbixv`. Re-running inserts only missing providers and preserves existing flags, connection status, health-check fields, and run history.
 
 - Creates `aj_integrations` and `aj_integration_runs` with RLS for **active** `admin` / `super_admin`
 - Seeds n8n, Meta Lead Ads, WhatsApp, Email, Website leads, and AI providers as disabled, test mode on, not connected
 - Stores no API keys
 - App: Admin sidebar **Administration → Integrations** → `/admin/integrations`
 - Local setup: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md`
-- Test verification: `AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md` (confirm a separate test project before applying SQL)
+- Test verification: `AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md`
 
 If a leftover **`BB-internal-OS`** folder remains, close Cursor and any `npm run dev`, then delete that folder in File Explorer (it is an old duplicate).
