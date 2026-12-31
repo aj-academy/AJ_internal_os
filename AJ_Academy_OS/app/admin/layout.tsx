@@ -58,6 +58,8 @@ const adminSidebarItems = [
   { label: "Company Policies", href: "/admin/policies" },
   { label: "Portfolio", href: "/admin/portfolio" },
   { label: "Reports & Analytics", href: "/admin/reports" },
+  { label: "GURU AI – Knowledge Base", href: "/admin/guru" },
+  { label: "Integrations", href: "/admin/integrations" },
   { label: "Settings", href: "/admin/settings" },
   { label: "Notification Diagnostics", href: "/admin/notification-diagnostics" },
 ];

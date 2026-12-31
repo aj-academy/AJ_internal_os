@@ -1,0 +1,80 @@
+import {
+  INTEGRATION_PROVIDERS,
+  INTEGRATION_PROVIDER_LABELS,
+  NOT_CONNECTED_LABEL,
+  type IntegrationProvider,
+  type IntegrationRecord,
+  type IntegrationRunRecord,
+  type IntegrationRunStatus,
+} from "@/types/integrations";
+
+const RUN_STATUSES: IntegrationRunStatus[] = [
+  "received",
+  "processed",
+  "duplicate",
+  "failed",
+  "paused",
+  "skipped",
+];
+
+export function isIntegrationProvider(value: unknown): value is IntegrationProvider {
+  return typeof value === "string" && (INTEGRATION_PROVIDERS as readonly string[]).includes(value);
+}
+
+export function integrationsTableMissingMessage(errorMessage: string | undefined): string | null {
+  const message = errorMessage ?? "";
+  if (/aj_integrations|aj_integration_runs|schema cache|does not exist|Could not find the table/i.test(message)) {
+    return "Integration tables are missing. Run AJ_Academy_SB/aj_integrations_schema.sql in the test Supabase project, then reload.";
+  }
+  return null;
+}
+
+export function sanitizeSafeError(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.replace(/\s+/g, " ").trim();
+  if (!trimmed) return null;
+  return trimmed
+    .replace(/(api[_-]?key|secret|token|password|authorization)\s*[:=]\s*\S+/gi, "$1=[redacted]")
+    .slice(0, 280);
+}
+
+export function mapIntegration(row: Record<string, unknown>): IntegrationRecord | null {
+  if (!isIntegrationProvider(row.provider)) return null;
+  if (typeof row.id !== "string") return null;
+  return {
+    id: row.id,
+    provider: row.provider,
+    display_name:
+      typeof row.display_name === "string" && row.display_name.trim()
+        ? row.display_name
+        : INTEGRATION_PROVIDER_LABELS[row.provider],
+    enabled: Boolean(row.enabled),
+    paused: Boolean(row.paused),
+    test_mode: true,
+    connection_status: "not_connected",
+    last_health_check_at: null,
+    last_health_status: null,
+    updated_at: typeof row.updated_at === "string" ? row.updated_at : "",
+    connected: false,
+    connection_label: NOT_CONNECTED_LABEL,
+  };
+}
+
+export function mapIntegrationRun(row: Record<string, unknown>): IntegrationRunRecord | null {
+  if (typeof row.id !== "string" || !isIntegrationProvider(row.provider)) return null;
+  const status = typeof row.status === "string" ? row.status : "";
+  if (!RUN_STATUSES.includes(status as IntegrationRunStatus)) return null;
+  const direction = row.direction === "in" || row.direction === "out" || row.direction === "admin" ? row.direction : null;
+  if (!direction) return null;
+  return {
+    id: row.id,
+    provider: row.provider,
+    direction,
+    event_name: typeof row.event_name === "string" ? row.event_name : "",
+    correlation_id: typeof row.correlation_id === "string" ? row.correlation_id : null,
+    status: status as IntegrationRunStatus,
+    safe_error: sanitizeSafeError(row.safe_error),
+    created_at: typeof row.created_at === "string" ? row.created_at : "",
+    processed_at: typeof row.processed_at === "string" ? row.processed_at : null,
+  };
+}

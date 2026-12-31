@@ -125,6 +125,8 @@ export const Sidebar = memo(function Sidebar({ items, collapsed = false, onToggl
     if (l.includes("finance")) return Wallet;
     if (l.includes("freelance")) return Handshake;
     if (l.includes("policies")) return ShieldCheck;
+    if (l.includes("knowledge") || l.includes("guru")) return FileText;
+    if (l.includes("integration")) return Settings;
     if (l.includes("reports")) return BarChart3;
     if (l.includes("settings")) return Settings;
     if (l.includes("dashboard")) return LayoutGrid;
