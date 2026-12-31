@@ -536,5 +536,7 @@ Persistence tables and atomic gateway functions are in **`aj_integration_gateway
 - Release sequence: `AJ_Academy_OS/docs/GURU_RELEASE_SEQUENCE.md`
 - BB developer contract: `AJ_Academy_OS/docs/BB_CRM_INTEGRATION_API_CONTRACT.md`
 - Keep gateway secrets server-only. Live mode fails closed without persistent security storage.
+- Privileged gateway SQL functions revoke `EXECUTE` from `PUBLIC`, `anon`, and `authenticated`.
+- Local release-candidate checks: `AJ_Academy_OS/docs/GURU_GATEWAY_RELEASE_CANDIDATE.md`
 
 If a leftover **`BB-internal-OS`** folder remains, close Cursor and any `npm run dev`, then delete that folder in File Explorer (it is an old duplicate).

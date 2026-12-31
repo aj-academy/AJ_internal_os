@@ -9,8 +9,11 @@ import {
   completeIdempotency,
   hitDistributedRateLimit,
   readGatewayLogs,
+  runWithIdempotencyWrite,
   writeGatewayLog,
 } from "./persistRemote";
+import { getCrmAdapter } from "./adapters";
+import { mapLiveFollowup, mapLiveLead, type LiveLeadRow } from "./adapters/liveDb";
 import {
   createActivity,
   createFollowup,
@@ -111,6 +114,63 @@ async function runN8nCallback(body: Record<string, unknown>, correlationId: stri
   }
   if (action === "task.create") return createTask(payload, correlationId);
   return dailyReport(url, correlationId);
+}
+
+async function recoverRecordedWrite(
+  recorded: { status: number; body: Record<string, unknown> },
+  correlationId: string,
+): Promise<{ status: number; body: Record<string, unknown> } | null> {
+  if (recorded.body.recovery !== true) return recorded;
+  const adapter = getCrmAdapter();
+  if (recorded.body.kind === "lead") {
+    const leadId = String(recorded.body.id || "");
+    const lead = leadId ? await adapter.getLead(leadId) : null;
+    if (!lead && recorded.body.lead && typeof recorded.body.lead === "object") {
+      const mapped = mapLiveLead(recorded.body.lead as LiveLeadRow);
+      return {
+        status: recorded.body.duplicate ? 200 : 201,
+        body: {
+          correlation_id: correlationId,
+          result: recorded.body.duplicate ? "duplicate_skipped" : "created",
+          client_id: mapped.id,
+          matched_on: recorded.body.duplicate ? recorded.body.matched_on ?? "phone" : null,
+          lead: mapped,
+          mocked: adapter.mocked,
+          live_writes: adapter.liveWrites,
+        },
+      };
+    }
+    if (!lead) return { status: 500, body: { error: "Recorded lead write could not be recovered." } };
+    return {
+      status: recorded.body.duplicate ? 200 : 201,
+      body: {
+        correlation_id: correlationId,
+        result: recorded.body.duplicate ? "duplicate_skipped" : "created",
+        client_id: lead.id,
+        matched_on: recorded.body.duplicate ? recorded.body.matched_on ?? "phone" : null,
+        lead,
+        mocked: adapter.mocked,
+        live_writes: adapter.liveWrites,
+      },
+    };
+  }
+  if (recorded.body.kind === "followup") {
+    const followupRow =
+      recorded.body.followup && typeof recorded.body.followup === "object"
+        ? (recorded.body.followup as Record<string, unknown>)
+        : null;
+    if (!followupRow) return { status: 500, body: { error: "Recorded follow-up write could not be recovered." } };
+    return {
+      status: 201,
+      body: {
+        correlation_id: correlationId,
+        followup: mapLiveFollowup(followupRow),
+        mocked: adapter.mocked,
+        live_writes: adapter.liveWrites,
+      },
+    };
+  }
+  return { status: 500, body: { error: "Recorded write could not be recovered." } };
 }
 
 function runN8nEvent(body: Record<string, unknown>, correlationId: string): GatewayResult {
@@ -267,8 +327,22 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
       throw error;
     }
     if (claim.state === "replay") {
+      const recovered = await recoverRecordedWrite(claim.result, correlationId);
+      const replay = recovered ?? claim.result;
+      if (claim.result.body.recovery === true) {
+        try {
+          await completeIdempotency(action.type, idempotencyKey, replay);
+        } catch (error) {
+          if (error instanceof GatewayStoreUnavailableError) {
+            const result = withHeaders({ status: 503, body: { error: error.message, live_writes: false } }, correlationId);
+            await logResult(action.type, correlationId, result, auth.credential.id);
+            return result;
+          }
+          throw error;
+        }
+      }
       return withHeaders(
-        { status: claim.result.status, body: { ...claim.result.body, replayed: true } },
+        { status: replay.status, body: { ...replay.body, replayed: true } },
         correlationId,
       );
     }
@@ -284,7 +358,7 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
   }
 
   let result: GatewayResult;
-  try {
+  const execute = async () => {
     switch (action.type) {
       case "leads.create":
         result = await createLead(payload, correlationId);
@@ -332,8 +406,12 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
         result = runN8nEvent(payload, correlationId);
         break;
       default:
-        result = { status: 404, body: { error: "Unknown gateway action." } };
+        return { status: 404, body: { error: "Unknown gateway action." } };
     }
+    return result;
+  };
+  try {
+    result = isWrite ? await runWithIdempotencyWrite(action.type, idempotencyKey, execute) : await execute();
   } catch (error) {
     const message = error instanceof Error ? error.message : "Gateway request failed.";
     const status =
@@ -342,15 +420,23 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
   }
 
   if (isWrite && claimed) {
-    try {
-      await completeIdempotency(action.type, idempotencyKey, { status: result.status, body: result.body });
-    } catch (error) {
-      if (error instanceof GatewayStoreUnavailableError) {
-        const storeError = withHeaders({ status: 503, body: { error: error.message, live_writes: false } }, correlationId);
+    let completeError: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await completeIdempotency(action.type, idempotencyKey, { status: result.status, body: result.body });
+        completeError = null;
+        break;
+      } catch (error) {
+        completeError = error;
+      }
+    }
+    if (completeError) {
+      if (completeError instanceof GatewayStoreUnavailableError) {
+        const storeError = withHeaders({ status: 503, body: { error: completeError.message, live_writes: false } }, correlationId);
         await logResult(action.type, correlationId, storeError, auth.credential.id);
         return storeError;
       }
-      throw error;
+      throw completeError;
     }
   }
   await logResult(action.type, correlationId, result, auth.credential.id);

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getGatewayConfig, type GatewayMode } from "./config";
 import {
@@ -18,6 +19,15 @@ export class GatewayStoreUnavailableError extends Error {
 }
 
 let liveStoreProbeForTests: (() => Promise<boolean>) | null = null;
+const idempotencyWriteContext = new AsyncLocalStorage<{ action: string; key: string }>();
+
+export function runWithIdempotencyWrite<T>(action: string, key: string, work: () => Promise<T>): Promise<T> {
+  return idempotencyWriteContext.run({ action, key }, work);
+}
+
+export function currentIdempotencyWrite() {
+  return idempotencyWriteContext.getStore() ?? null;
+}
 
 export function setLiveStoreProbeForTests(probe: (() => Promise<boolean>) | null) {
   liveStoreProbeForTests = probe;

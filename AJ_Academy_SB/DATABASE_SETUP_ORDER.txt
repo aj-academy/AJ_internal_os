@@ -236,6 +236,7 @@ CRM Integration API Gateway (Phase 2–3, AJ-only)
   Gateway stays disabled unless AJ_INTEGRATION_GATEWAY_ENABLED=true.
   Live CRM writes stay off unless AJ_INTEGRATION_LIVE_WRITES=true.
   Live mode fails closed unless AJ_INTEGRATION_PERSIST=supabase and gateway tables exist.
+  Privileged gateway SQL functions are executable only by service_role.
   Release order: AJ_Academy_OS/docs/GURU_RELEASE_SEQUENCE.md
   Docs: AJ_Academy_OS/docs/GURU_CRM_INTEGRATION_GATEWAY.md
   BB contract: AJ_Academy_OS/docs/BB_CRM_INTEGRATION_API_CONTRACT.md

@@ -54,7 +54,7 @@ Scopes: `leads.read`, `leads.write`, `followups.write`, `tasks.read`, `tasks.wri
 
 ## Persistence
 
-Mock mode keeps idempotency, nonces, rate limits, and logs in process memory, isolated from live state. Live mode requires `AJ_INTEGRATION_PERSIST=supabase` and the gateway SQL functions; if that storage is unavailable, live requests fail closed with 503. Duplicate lookup and daily reports are not capped at 500 rows. Follow-up create is transactional. n8n callbacks need both `n8n.callback` and the inner action scope.
+Mock mode keeps idempotency, nonces, rate limits, and logs in process memory, isolated from live state. Live mode requires `AJ_INTEGRATION_PERSIST=supabase` and the gateway SQL functions; if that storage is unavailable, live requests fail closed with 503. Duplicate lookup and daily reports are not capped at 500 rows. Follow-up create is transactional. Lead and follow-up writes record an idempotency recovery marker in the same transaction so a crash before completion can replay without duplicating the CRM row. Privileged gateway SQL functions are executable only by `service_role`. n8n callbacks need both `n8n.callback` and the inner action scope.
 
 Admin **Integrations** shows gateway status and logs from `/api/admin/integrations/gateway`. Apply SQL only via [GURU_RELEASE_SEQUENCE.md](./GURU_RELEASE_SEQUENCE.md).
 

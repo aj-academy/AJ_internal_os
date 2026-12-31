@@ -30,6 +30,9 @@ export type LiveCrmDb = {
     status: string;
     assignedTo: string | null;
     notes: string;
+    dataMode?: string;
+    action?: string;
+    idempotencyKey?: string;
   }): Promise<{ ok: true; lead: LiveLeadRow } | { ok: false; duplicate: true; id: string | null; matchedOn: "phone" | "email" }>;
   updateLead(id: string, patch: Record<string, unknown>): Promise<LiveLeadRow | null>;
   createFollowupTxn(input: {
@@ -37,6 +40,9 @@ export type LiveCrmDb = {
     followUpDate: string;
     followUpType: string;
     notes: string;
+    dataMode?: string;
+    action?: string;
+    idempotencyKey?: string;
   }): Promise<Record<string, unknown>>;
   listFollowups(leadId: string): Promise<Record<string, unknown>[]>;
   insertTask(row: Record<string, unknown>): Promise<Record<string, unknown>>;

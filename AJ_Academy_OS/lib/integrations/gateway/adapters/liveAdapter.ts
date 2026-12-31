@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getGatewayConfig } from "../config";
+import { currentIdempotencyWrite } from "../persistRemote";
 import { normalizeEmail, normalizePhone } from "../phone";
 import type { CrmAdapter } from "./types";
 import {
@@ -92,6 +93,7 @@ export function createSupabaseLiveDb(): LiveCrmDb {
       return (data as { ok?: boolean } | null)?.ok !== false;
     },
     async createLeadTxn(input) {
+      const claim = currentIdempotencyWrite();
       const { data, error } = await admin.rpc("aj_integration_create_lead_txn", {
         p_lead_name: input.leadName,
         p_phone: input.phone,
@@ -100,6 +102,9 @@ export function createSupabaseLiveDb(): LiveCrmDb {
         p_status: input.status,
         p_assigned_to: input.assignedTo,
         p_notes: input.notes,
+        p_data_mode: claim ? getGatewayConfig().mode : null,
+        p_action: claim?.action ?? null,
+        p_idempotency_key: input.idempotencyKey ?? claim?.key ?? null,
       });
       if (error) throw new Error(error.message);
       const payload = (data ?? {}) as {
@@ -126,11 +131,15 @@ export function createSupabaseLiveDb(): LiveCrmDb {
       return (data as LiveLeadRow | null) ?? null;
     },
     async createFollowupTxn(input) {
+      const claim = currentIdempotencyWrite();
       const { data, error } = await admin.rpc("aj_integration_create_followup_txn", {
         p_lead_id: input.leadId,
         p_follow_up_date: input.followUpDate,
         p_follow_up_type: input.followUpType,
         p_notes: input.notes,
+        p_data_mode: claim ? getGatewayConfig().mode : null,
+        p_action: claim?.action ?? null,
+        p_idempotency_key: input.idempotencyKey ?? claim?.key ?? null,
       });
       if (error) throw new Error(error.message);
       return (data ?? {}) as Record<string, unknown>;

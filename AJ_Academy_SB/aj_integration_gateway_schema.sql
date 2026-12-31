@@ -298,7 +298,53 @@ begin
     );
   end if;
 
+  -- Write finished, process crashed before complete_idempotency.
+  if rec.claim_status = 'pending'
+     and coalesce(rec.response_body->>'recovery', '') = 'true' then
+    return jsonb_build_object(
+      'state', 'replay',
+      'status', rec.response_status,
+      'body', rec.response_body
+    );
+  end if;
+
+  -- Abandoned in-flight claim with no recorded write.
+  if rec.claim_status = 'pending'
+     and rec.created_at < now() - interval '2 minutes' then
+    update public.aj_integration_idempotency
+      set created_at = now()
+      where id = rec.id;
+    return jsonb_build_object('state', 'claimed');
+  end if;
+
   return jsonb_build_object('state', 'pending');
+end;
+$$;
+
+create or replace function public.aj_integration_record_pending_result(
+  p_data_mode text,
+  p_action text,
+  p_key text,
+  p_status integer,
+  p_body jsonb
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if coalesce(p_data_mode, '') = '' or coalesce(p_action, '') = '' or coalesce(p_key, '') = '' then
+    return;
+  end if;
+  update public.aj_integration_idempotency
+    set response_status = p_status,
+        response_body = coalesce(p_body, '{}'::jsonb)
+    where brand = 'aj'
+      and data_mode = p_data_mode
+      and action = p_action
+      and idempotency_key = p_key
+      and claim_status = 'pending';
 end;
 $$;
 
@@ -326,6 +372,8 @@ begin
 end;
 $$;
 
+drop function if exists public.aj_integration_create_lead_txn(text, text, text, text, text, uuid, text);
+
 create or replace function public.aj_integration_create_lead_txn(
   p_lead_name text,
   p_phone text,
@@ -333,7 +381,10 @@ create or replace function public.aj_integration_create_lead_txn(
   p_source text,
   p_status text,
   p_assigned_to uuid,
-  p_notes text
+  p_notes text,
+  p_data_mode text default null,
+  p_action text default null,
+  p_idempotency_key text default null
 )
 returns jsonb
 language plpgsql
@@ -346,12 +397,18 @@ declare
   inserted public.clients%rowtype;
   phone_key text := public.aj_integration_normalize_phone(p_phone);
   email_key text := lower(btrim(coalesce(p_email, '')));
+  result jsonb;
 begin
   select d.id, d.matched_on into duplicate_id, duplicate_on
   from public.aj_integration_find_duplicate_lead(p_phone, p_email) d
   limit 1;
   if duplicate_id is not null then
-    return jsonb_build_object('ok', false, 'duplicate', true, 'id', duplicate_id, 'matched_on', duplicate_on);
+    result := jsonb_build_object('ok', false, 'duplicate', true, 'id', duplicate_id, 'matched_on', duplicate_on);
+    perform public.aj_integration_record_pending_result(
+      p_data_mode, p_action, p_idempotency_key, 200,
+      jsonb_build_object('recovery', true, 'kind', 'lead', 'duplicate', true, 'id', duplicate_id, 'matched_on', duplicate_on)
+    );
+    return result;
   end if;
 
   insert into public.clients (name, lead_name, phone, email, source, status, assigned_to, requirement)
@@ -376,18 +433,34 @@ begin
     values ('aj', inserted.id, 'email', email_key);
   end if;
 
-  return jsonb_build_object('ok', true, 'duplicate', false, 'lead', to_jsonb(inserted));
+  result := jsonb_build_object('ok', true, 'duplicate', false, 'lead', to_jsonb(inserted));
+  perform public.aj_integration_record_pending_result(
+    p_data_mode, p_action, p_idempotency_key, 201,
+    jsonb_build_object('recovery', true, 'kind', 'lead', 'duplicate', false, 'id', inserted.id, 'lead', to_jsonb(inserted))
+  );
+  return result;
 exception
   when unique_violation then
     select d.id, d.matched_on into duplicate_id, duplicate_on
     from public.aj_integration_find_duplicate_lead(p_phone, p_email) d
     limit 1;
-    return jsonb_build_object(
+    result := jsonb_build_object(
       'ok', false,
       'duplicate', true,
       'id', duplicate_id,
       'matched_on', coalesce(duplicate_on, case when phone_key <> '' then 'phone' else 'email' end)
     );
+    perform public.aj_integration_record_pending_result(
+      p_data_mode, p_action, p_idempotency_key, 200,
+      jsonb_build_object(
+        'recovery', true,
+        'kind', 'lead',
+        'duplicate', true,
+        'id', duplicate_id,
+        'matched_on', coalesce(duplicate_on, case when phone_key <> '' then 'phone' else 'email' end)
+      )
+    );
+    return result;
 end;
 $$;
 
@@ -416,11 +489,16 @@ exception
 end;
 $$;
 
+drop function if exists public.aj_integration_create_followup_txn(uuid, date, text, text);
+
 create or replace function public.aj_integration_create_followup_txn(
   p_lead_id uuid,
   p_follow_up_date date,
   p_follow_up_type text,
-  p_notes text
+  p_notes text,
+  p_data_mode text default null,
+  p_action text default null,
+  p_idempotency_key text default null
 )
 returns jsonb
 language plpgsql
@@ -446,9 +524,26 @@ begin
     coalesce(nullif(p_notes, ''), 'Scheduled ' || p_follow_up_date::text || ' · ' || p_follow_up_type)
   );
 
+  perform public.aj_integration_record_pending_result(
+    p_data_mode, p_action, p_idempotency_key, 201,
+    jsonb_build_object('recovery', true, 'kind', 'followup', 'followup', to_jsonb(followup_row))
+  );
+
   return to_jsonb(followup_row);
 end;
 $$;
+
+revoke all on function public.aj_integration_normalize_phone(text) from public, anon, authenticated;
+revoke all on function public.aj_integration_find_duplicate_lead(text, text) from public, anon, authenticated;
+revoke all on function public.aj_integration_daily_report(date) from public, anon, authenticated;
+revoke all on function public.aj_integration_consume_nonce(text, timestamptz) from public, anon, authenticated;
+revoke all on function public.aj_integration_hit_rate_limit(text, integer, integer) from public, anon, authenticated;
+revoke all on function public.aj_integration_claim_idempotency(text, text, text) from public, anon, authenticated;
+revoke all on function public.aj_integration_complete_idempotency(text, text, text, integer, jsonb) from public, anon, authenticated;
+revoke all on function public.aj_integration_record_pending_result(text, text, text, integer, jsonb) from public, anon, authenticated;
+revoke all on function public.aj_integration_claim_lead_keys(uuid, text, text) from public, anon, authenticated;
+revoke all on function public.aj_integration_create_lead_txn(text, text, text, text, text, uuid, text, text, text, text) from public, anon, authenticated;
+revoke all on function public.aj_integration_create_followup_txn(uuid, date, text, text, text, text, text) from public, anon, authenticated;
 
 grant execute on function public.aj_integration_normalize_phone(text) to service_role;
 grant execute on function public.aj_integration_find_duplicate_lead(text, text) to service_role;
@@ -457,14 +552,23 @@ grant execute on function public.aj_integration_consume_nonce(text, timestamptz)
 grant execute on function public.aj_integration_hit_rate_limit(text, integer, integer) to service_role;
 grant execute on function public.aj_integration_claim_idempotency(text, text, text) to service_role;
 grant execute on function public.aj_integration_complete_idempotency(text, text, text, integer, jsonb) to service_role;
+grant execute on function public.aj_integration_record_pending_result(text, text, text, integer, jsonb) to service_role;
 grant execute on function public.aj_integration_claim_lead_keys(uuid, text, text) to service_role;
-grant execute on function public.aj_integration_create_lead_txn(text, text, text, text, text, uuid, text) to service_role;
-grant execute on function public.aj_integration_create_followup_txn(uuid, date, text, text) to service_role;
+grant execute on function public.aj_integration_create_lead_txn(text, text, text, text, text, uuid, text, text, text, text) to service_role;
+grant execute on function public.aj_integration_create_followup_txn(uuid, date, text, text, text, text, text) to service_role;
+
+grant all on table public.aj_integration_credentials to service_role;
+grant all on table public.aj_integration_idempotency to service_role;
+grant all on table public.aj_integration_nonces to service_role;
+grant all on table public.aj_integration_rate_limits to service_role;
+grant all on table public.aj_integration_gateway_logs to service_role;
+grant all on table public.aj_integration_lead_keys to service_role;
 
 -- Recovery (only after sign-off):
---   drop function if exists public.aj_integration_create_followup_txn(uuid, date, text, text);
---   drop function if exists public.aj_integration_create_lead_txn(text, text, text, text, text, uuid, text);
+--   drop function if exists public.aj_integration_create_followup_txn(uuid, date, text, text, text, text, text);
+--   drop function if exists public.aj_integration_create_lead_txn(text, text, text, text, text, uuid, text, text, text, text);
 --   drop function if exists public.aj_integration_claim_lead_keys(uuid, text, text);
+--   drop function if exists public.aj_integration_record_pending_result(text, text, text, integer, jsonb);
 --   drop function if exists public.aj_integration_complete_idempotency(text, text, text, integer, jsonb);
 --   drop function if exists public.aj_integration_claim_idempotency(text, text, text);
 --   drop function if exists public.aj_integration_hit_rate_limit(text, integer, integer);

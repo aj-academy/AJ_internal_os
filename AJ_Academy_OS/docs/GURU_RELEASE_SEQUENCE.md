@@ -9,7 +9,7 @@ Gateway access, live CRM writes, and outbound automation stay disabled.
 
 1. Recoverable backup of `urgqnaxzeffgwfnlbixv` is confirmed.
 2. Feature branch contains latest `main`, including the CRM switcher and grouped sidebar.
-3. TypeScript, production build, and gateway tests have passed.
+3. TypeScript, production build, gateway tests, and the local release-candidate checks in [GURU_GATEWAY_RELEASE_CANDIDATE.md](./GURU_GATEWAY_RELEASE_CANDIDATE.md) have passed.
 4. Production env keeps `AJ_INTEGRATION_GATEWAY_ENABLED`, `AJ_INTEGRATION_LIVE_WRITES`, and `AJ_INTEGRATION_PERSIST` unset.
 
 ## Read-only pre-check
@@ -46,14 +46,14 @@ order by display_name;
 ```
 
 5. `AJ_Academy_SB/aj_integration_gateway_schema.sql`  
-   Gateway credentials, mode-separated idempotency, atomic nonce/rate-limit functions, lead-key uniqueness, full-table duplicate lookup, daily report counts, and transactional lead/follow-up helpers. Does not rewrite existing CRM rows.
+   Gateway credentials, mode-separated idempotency, atomic nonce/rate-limit functions, lead-key uniqueness, full-table duplicate lookup, daily report counts, and transactional lead/follow-up helpers. Privileged functions are executable only by `service_role`. Does not rewrite existing CRM rows.
 6. Confirm:
 
 ```sql
 select to_regclass('public.aj_integration_lead_keys') as lead_keys,
        to_regprocedure('public.aj_integration_claim_idempotency(text,text,text)') as claim_idempotency,
-       to_regprocedure('public.aj_integration_create_lead_txn(text,text,text,text,text,uuid,text)') as lead_txn,
-       to_regprocedure('public.aj_integration_create_followup_txn(uuid,date,text,text)') as followup_txn;
+       to_regprocedure('public.aj_integration_create_lead_txn(text,text,text,text,text,uuid,text,text,text,text)') as lead_txn,
+       to_regprocedure('public.aj_integration_create_followup_txn(uuid,date,text,text,text,text,text)') as followup_txn;
 ```
 
 ## After SQL, still not a production enablement
