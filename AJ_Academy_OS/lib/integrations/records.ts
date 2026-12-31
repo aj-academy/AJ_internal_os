@@ -23,6 +23,9 @@ export function isIntegrationProvider(value: unknown): value is IntegrationProvi
 
 export function integrationsTableMissingMessage(errorMessage: string | undefined): string | null {
   const message = errorMessage ?? "";
+  if (/aj_integration_provider_/i.test(message)) {
+    return "Integration configuration tables are missing. Run AJ_Academy_SB/aj_integration_configuration_schema.sql, then reload.";
+  }
   if (/aj_integrations|aj_integration_runs|schema cache|does not exist|Could not find the table/i.test(message)) {
     return "Integration tables are missing. Run AJ_Academy_SB/aj_integrations_schema.sql in the test Supabase project, then reload.";
   }
@@ -51,12 +54,36 @@ export function mapIntegration(row: Record<string, unknown>): IntegrationRecord 
     enabled: Boolean(row.enabled),
     paused: Boolean(row.paused),
     test_mode: true,
-    connection_status: "not_connected",
-    last_health_check_at: null,
-    last_health_status: null,
+    connection_status:
+      row.connection_status === "configured" ||
+      row.connection_status === "connected" ||
+      row.connection_status === "connection_failed" ||
+      row.connection_status === "pending" ||
+      row.connection_status === "error" ||
+      row.connection_status === "not_configured"
+        ? row.connection_status
+        : "not_connected",
+    last_health_check_at: typeof row.last_health_check_at === "string" ? row.last_health_check_at : null,
+    last_health_status: typeof row.last_health_status === "string" ? row.last_health_status : null,
     updated_at: typeof row.updated_at === "string" ? row.updated_at : "",
-    connected: false,
-    connection_label: NOT_CONNECTED_LABEL,
+    connected: row.connection_status === "connected",
+    connection_label:
+      row.connection_status === "connected"
+        ? "Connected"
+        : row.connection_status === "connection_failed"
+          ? "Connection failed"
+          : row.connection_status === "configured"
+            ? "Configured"
+            : NOT_CONNECTED_LABEL,
+    display_status: !row.enabled
+      ? "disabled"
+      : row.connection_status === "connected"
+        ? "connected"
+        : row.connection_status === "connection_failed"
+          ? "connection_failed"
+          : row.connection_status === "configured"
+            ? "configured"
+            : "not_configured",
   };
 }
 

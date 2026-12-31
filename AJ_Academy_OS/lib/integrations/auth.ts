@@ -33,3 +33,20 @@ export async function requireActiveAdminApi(): Promise<
 
   return { response: null, user: session.user, profile: session.profile };
 }
+
+/** Super Admin only. Used for credential configuration, tests, and disconnect. */
+export async function requireActiveSuperAdminApi(): Promise<
+  | { response: NextResponse; user: null; profile: null }
+  | { response: null; user: User; profile: Profile }
+> {
+  const session = await requireActiveAdminApi();
+  if (session.response || !session.user || !session.profile) return session;
+  if ((session.profile.role || "").trim().toLowerCase() !== "super_admin") {
+    return {
+      response: NextResponse.json({ error: "Super Admin access is required to configure credentials." }, { status: 403 }),
+      user: null,
+      profile: null,
+    };
+  }
+  return session;
+}

@@ -2,11 +2,14 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { writeAuditLog } from "@/lib/hr/auditLog";
 import { requireActiveAdminApi } from "@/lib/integrations/auth";
+import { displayStatusForProvider, listProviderConfigs } from "@/lib/integrations/configStore";
+import { integrationSecretsKeyConfigured } from "@/lib/integrations/crypto";
 import {
   integrationsTableMissingMessage,
   isIntegrationProvider,
   mapIntegration,
 } from "@/lib/integrations/records";
+import { INTEGRATION_DISPLAY_STATUS_LABELS } from "@/lib/integrations/configCatalog";
 import { INTEGRATION_PROVIDERS } from "@/types/integrations";
 
 const SELECT_COLS =
@@ -40,7 +43,31 @@ export async function GET() {
     .map((row) => mapIntegration(row as Record<string, unknown>))
     .filter((row): row is NonNullable<typeof row> => Boolean(row));
 
-  return NextResponse.json({ integrations });
+  let configs: Awaited<ReturnType<typeof listProviderConfigs>> = [];
+  try {
+    configs = await listProviderConfigs();
+  } catch {
+    configs = [];
+  }
+
+  return NextResponse.json({
+    integrations: integrations.map((row) => {
+      const display_status = displayStatusForProvider({
+        enabled: row.enabled,
+        configs,
+        provider: row.provider,
+      });
+      return {
+        ...row,
+        display_status,
+        connected: display_status === "connected",
+        connection_label: INTEGRATION_DISPLAY_STATUS_LABELS[display_status],
+      };
+    }),
+    configs,
+    can_configure_credentials: (session.profile.role || "").trim().toLowerCase() === "super_admin",
+    encryption_configured: integrationSecretsKeyConfigured(),
+  });
 }
 
 export async function PATCH(request: Request) {
@@ -158,14 +185,14 @@ export async function PATCH(request: Request) {
       enabled: currentMapped.enabled,
       paused: currentMapped.paused,
       test_mode: true,
-      connection_status: "not_connected",
+      connection_status: currentMapped.connection_status,
     },
     newData: {
       provider: mapped.provider,
       enabled: mapped.enabled,
       paused: mapped.paused,
       test_mode: true,
-      connection_status: "not_connected",
+      connection_status: mapped.connection_status,
     },
   });
 

@@ -28,6 +28,12 @@ function readEnv(name: string): string {
  * Live CRM writes stay off unless both live mode and AJ_INTEGRATION_LIVE_WRITES=true.
  * Outbound automation stays off in this phase.
  */
+let hmacOverlay = "";
+
+export function setGatewayHmacOverlay(value: string) {
+  hmacOverlay = value.trim();
+}
+
 export function getGatewayConfig(): GatewayConfig {
   const mode: GatewayMode = readEnv("AJ_INTEGRATION_DATA_MODE").toLowerCase() === "live" ? "live" : "mock";
   return {
@@ -35,7 +41,7 @@ export function getGatewayConfig(): GatewayConfig {
     mode,
     liveWrites: mode === "live" && readFlag("AJ_INTEGRATION_LIVE_WRITES"),
     outboundAutomation: false,
-    hmacKey: readEnv("AJ_INTEGRATION_HMAC_SECRET"),
+    hmacKey: readEnv("AJ_INTEGRATION_HMAC_SECRET") || hmacOverlay,
     machineToken: readEnv("AJ_INTEGRATION_API_TOKEN"),
     credentialsJson: readEnv("AJ_INTEGRATION_CREDENTIALS"),
   };

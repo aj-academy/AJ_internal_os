@@ -191,6 +191,14 @@ function runN8nEvent(body: Record<string, unknown>, correlationId: string): Gate
 
 export async function handleGatewayRequest(request: Request, action: GatewayAction): Promise<GatewayResult> {
   const correlationId = correlationIdFrom(request);
+  try {
+    const { hydrateIntegrationRuntimeSecrets, getCachedN8nSigningSecret } = await import("@/lib/integrations/runtimeSecrets");
+    const { setGatewayHmacOverlay } = await import("./config");
+    await hydrateIntegrationRuntimeSecrets();
+    setGatewayHmacOverlay(getCachedN8nSigningSecret());
+  } catch {
+    // Gateway stays on env credentials if the configuration store is unavailable.
+  }
   const config = getGatewayConfig();
 
   if (action.type === "health") {

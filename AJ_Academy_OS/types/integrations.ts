@@ -19,15 +19,29 @@ export const INTEGRATION_PROVIDER_LABELS: Record<IntegrationProvider, string> = 
 };
 
 export const INTEGRATION_PROVIDER_DESCRIPTIONS: Record<IntegrationProvider, string> = {
-  n8n: "Workflow orchestration. No n8n URL or signing secret is used in this phase.",
-  meta_lead_ads: "Meta Lead Ads intake. No Graph API or webhook is connected in this phase.",
-  whatsapp: "WhatsApp Business Cloud API. Staff wa.me compose in CRM is unchanged and separate.",
-  email: "Provider email automation. Existing staff outreach send is unchanged and separate.",
-  website: "Website enquiry intake. No public form endpoint is connected in this phase.",
-  ai: "GURU model providers. Knowledge Base remains admin-only; no model is called.",
+  n8n: "Connect the separately hosted n8n server. Workflows stay outside the CRM and are not rebuilt here.",
+  meta_lead_ads: "Meta Lead Ads credentials and connection test. Lead import still requires later approval.",
+  whatsapp: "WhatsApp Business Cloud API configuration. Test connection does not send messages.",
+  email: "Provider email configuration. Test connection does not send email. Staff outreach send is unchanged.",
+  website: "Website enquiry intake configuration. Test connection does not create leads.",
+  ai: "OpenAI and Grok credentials, models, and default provider for GURU. Live Command Centre calls stay gated.",
 };
 
-export type IntegrationConnectionStatus = "not_connected" | "pending" | "connected" | "error";
+export type IntegrationConnectionStatus =
+  | "not_connected"
+  | "not_configured"
+  | "configured"
+  | "pending"
+  | "connected"
+  | "connection_failed"
+  | "error";
+
+export type IntegrationDisplayStatus =
+  | "not_configured"
+  | "configured"
+  | "connected"
+  | "connection_failed"
+  | "disabled";
 
 export type IntegrationRecord = {
   id: string;
@@ -36,12 +50,13 @@ export type IntegrationRecord = {
   enabled: boolean;
   paused: boolean;
   test_mode: true;
-  connection_status: "not_connected";
-  last_health_check_at: null;
-  last_health_status: null;
+  connection_status: IntegrationConnectionStatus;
+  last_health_check_at: string | null;
+  last_health_status: string | null;
   updated_at: string;
-  connected: false;
+  connected: boolean;
   connection_label: string;
+  display_status: IntegrationDisplayStatus;
 };
 
 export type IntegrationRunStatus =
@@ -64,5 +79,4 @@ export type IntegrationRunRecord = {
   processed_at: string | null;
 };
 
-export const NOT_CONNECTED_LABEL =
-  "Not connected — a provider connection and health check are not implemented yet.";
+export const NOT_CONNECTED_LABEL = "Not configured — save credentials, then run Test Connection.";

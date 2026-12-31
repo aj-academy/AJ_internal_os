@@ -1,39 +1,35 @@
 # GURU AI integration settings (AJ only)
 
-Admin page for provider flags and run history. This phase does **not** connect n8n, Meta, WhatsApp Cloud, email automation, website intake, or AI models.
+Admin page for provider flags, encrypted configuration, and connection tests. n8n stays hosted separately. This page does not rebuild n8n workflows, send WhatsApp or email, or write CRM rows.
 
 ## Database setup
 
 1. Confirm the target is the AJ project `urgqnaxzeffgwfnlbixv` and that a recent recoverable backup exists.
-2. After `schema.sql`, run **`AJ_Academy_SB/aj_guru_knowledge_schema.sql`**, then **`AJ_Academy_SB/aj_integrations_schema.sql`**.
-3. Confirm tables `aj_integrations` and `aj_integration_runs` exist.
-4. Confirm all six providers are `enabled=false`, `paused=false`, `test_mode=true`, `connection_status=not_connected`.
+2. After `schema.sql`, run **`AJ_Academy_SB/aj_integrations_schema.sql`**, then **`AJ_Academy_SB/aj_integration_configuration_schema.sql`**.
+3. Confirm tables `aj_integrations`, `aj_integration_runs`, `aj_integration_provider_configs`, and `aj_integration_provider_secrets` exist.
+4. Set server-only `AJ_INTEGRATION_SECRETS_KEY` to a 32-byte hex or base64 value. Do not store that key in the database.
 5. Do **not** apply this SQL until production migration is explicitly approved.
-
-The script is additive. Re-running inserts only missing providers and preserves existing flags, connection history, and run rows. It stores no API keys.
 
 ## Open locally
 
-1. Configure the AJ Supabase keys in `AJ_Academy_OS/.env.local`.
+1. Configure the AJ Supabase keys and `AJ_INTEGRATION_SECRETS_KEY` in `AJ_Academy_OS/.env.local`.
 2. `npm run dev`.
 3. Sign in as an **active** admin or super-admin.
 4. Open **Administration → Integrations**, or go to [http://localhost:3000/admin/integrations](http://localhost:3000/admin/integrations).
 
 ## Behaviour
 
-- Providers: n8n, Meta Lead Ads, WhatsApp, Email, Website leads, AI providers.
-- Enable / disable / pause / resume only update AJ flags.
-- Test mode cannot be turned off in this phase.
-- Connection status stays **Not connected** until a later connection and health check exist.
-- Secrets are not entered on this page and are not returned by the API.
+- Providers: n8n, Meta Lead Ads, WhatsApp, Email, Website leads, and AI providers.
+- Cards show Configure / Edit Configuration, Save Configuration, Test Connection, and Disconnect.
+- OpenAI and Grok have separate API key, model, and default-provider settings.
+- Connection tests call the provider with a read-only or health request. They do not send messages, import leads, write CRM rows, or trigger n8n workflows.
+- Super Admin only can save, test, or disconnect credentials.
+- Stored secrets are encrypted and masked. The browser never receives the original secret.
+- Statuses: Not configured, Configured, Connected, Connection failed, Disabled.
+- Command Centre reads the same stored OpenAI/Grok settings. Live model calls stay off unless `GURU_LIVE_PROVIDER_CALLS=true`.
+- The Integration Gateway can use the stored n8n signing secret when `AJ_INTEGRATION_HMAC_SECRET` is unset. Gateway access and live writes stay disabled by default.
 - Existing staff email send and WhatsApp `wa.me` compose are unchanged.
 
 ## Recovery
 
-Stop using `/admin/integrations`, then optionally drop `aj_integration_runs`, `aj_integrations`, and the two `aj_integrations_*` functions listed at the bottom of the SQL file. Do not restore the whole production database unless CRM data was actually changed.
-
-## Test verification
-
-Follow [GURU_TEST_VERIFICATION.md](./GURU_TEST_VERIFICATION.md). Keep every provider disabled. Do not send messages or trigger external automation.
-
-The Integrations page also shows CRM gateway status and execution logs. Machine APIs stay disabled by default. See [GURU_CRM_INTEGRATION_GATEWAY.md](./GURU_CRM_INTEGRATION_GATEWAY.md).
+Stop using `/admin/integrations`, then optionally drop the objects listed at the bottom of the configuration SQL file. Do not restore the whole production database unless CRM data was actually changed.

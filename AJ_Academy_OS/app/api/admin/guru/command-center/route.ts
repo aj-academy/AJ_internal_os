@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireActiveAdminApi } from "@/lib/guru/auth";
+import { hydrateIntegrationRuntimeSecrets } from "@/lib/integrations/runtimeSecrets";
 import {
   commandCentreBootstrap,
   listCommandCentreSessions,
@@ -23,6 +24,7 @@ function jsonError(error: unknown, fallback: string, status = 400) {
 export async function GET(request: Request) {
   const session = await requireActiveAdminApi();
   if (session.response || !session.user) return session.response!;
+  await hydrateIntegrationRuntimeSecrets();
 
   const sessionId = new URL(request.url).searchParams.get("session_id");
   if (sessionId && !isValidUuid(sessionId)) {
@@ -48,6 +50,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const session = await requireActiveAdminApi();
   if (session.response || !session.user) return session.response!;
+  await hydrateIntegrationRuntimeSecrets();
 
   let body: unknown;
   try {

@@ -12,6 +12,16 @@ export async function GET() {
   const session = await requireActiveAdminApi();
   if (session.response || !session.user) return session.response!;
 
+  try {
+    const { hydrateIntegrationRuntimeSecrets, getCachedN8nSigningSecret } = await import(
+      "@/lib/integrations/runtimeSecrets"
+    );
+    const { setGatewayHmacOverlay } = await import("@/lib/integrations/gateway/config");
+    await hydrateIntegrationRuntimeSecrets();
+    setGatewayHmacOverlay(getCachedN8nSigningSecret());
+  } catch {
+    // Keep env-only gateway status if configuration tables are unavailable.
+  }
   const config = getGatewayConfig();
   return NextResponse.json({
     brand: "aj",

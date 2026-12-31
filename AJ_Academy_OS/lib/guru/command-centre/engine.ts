@@ -3,6 +3,7 @@ import { readCrmSnapshot } from "@/lib/guru/command-centre/crm";
 import { bbUnavailableMessage, isBirthmarkBrahmaRequest } from "@/lib/guru/command-centre/isolation";
 import { publishedKnowledgeSource, readPublishedKnowledge } from "@/lib/guru/command-centre/knowledge";
 import { completeGuruPrompt, getGuruProviderStatus } from "@/lib/guru/command-centre/providers";
+import { getCachedN8nRuntimeConfig } from "@/lib/integrations/runtimeSecrets";
 import { classifyCommand, getCapability, suggestedCommands } from "@/lib/guru/command-centre/registry";
 import { buildMockReply, buildProviderPrompt } from "@/lib/guru/command-centre/simulate";
 import { getCommandCentreStore } from "@/lib/guru/command-centre/store";
@@ -191,6 +192,7 @@ export async function decideCommandAction(input: {
 
 export function commandCentreBootstrap() {
   const providers = getGuruProviderStatus();
+  const n8n = getCachedN8nRuntimeConfig();
   return {
     brand: "aj" as const,
     bb_execution: "unavailable",
@@ -199,6 +201,15 @@ export function commandCentreBootstrap() {
     workflow_execution: false,
     knowledge_source: publishedKnowledgeSource(),
     providers,
+    n8n: {
+      configured: Boolean(n8n.baseUrl),
+      callback_path: n8n.callbackPath,
+      workflows: n8n.workflows.map((item) => ({
+        key: item.key,
+        name: item.name,
+        mapped: Boolean(item.webhook_url),
+      })),
+    },
     suggested_commands: suggestedCommands(),
     capabilities: suggestedCommands(),
   };

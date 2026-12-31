@@ -1,3 +1,4 @@
+import { hydrateIntegrationRuntimeSecrets, getCachedGuruRuntimeSecrets } from "@/lib/integrations/runtimeSecrets";
 import type { GuruProviderStatus } from "@/types/guru-command-centre";
 
 function readEnv(name: string): string {
@@ -9,15 +10,27 @@ function liveProviderCallsAllowed(): boolean {
 }
 
 export function getGuruProviderStatus(): GuruProviderStatus {
-  const openai = Boolean(readEnv("OPENAI_API_KEY"));
-  const grok = Boolean(readEnv("GROK_API_KEY") || readEnv("XAI_API_KEY"));
+  const runtime = getCachedGuruRuntimeSecrets();
+  const openai = Boolean(runtime.openaiKey);
+  const grok = Boolean(runtime.grokKey);
   const credentialsReady = openai || grok;
   const live_calls_enabled = credentialsReady && liveProviderCallsAllowed();
+  const preferred = runtime.defaultProvider;
+  const active =
+    live_calls_enabled && preferred === "grok" && grok
+      ? "grok"
+      : live_calls_enabled && preferred === "openai" && openai
+        ? "openai"
+        : live_calls_enabled
+          ? openai
+            ? "openai"
+            : "grok"
+          : "mock";
   return {
     openai_configured: openai,
     grok_configured: grok,
     live_calls_enabled,
-    active_provider: live_calls_enabled ? (openai ? "openai" : "grok") : "mock",
+    active_provider: active,
   };
 }
 
@@ -28,14 +41,15 @@ type ProviderResult = {
 };
 
 async function callOpenAi(prompt: string): Promise<string> {
+  const runtime = getCachedGuruRuntimeSecrets();
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: {
-      authorization: `Bearer ${readEnv("OPENAI_API_KEY")}`,
+      authorization: `Bearer ${runtime.openaiKey}`,
       "content-type": "application/json",
     },
     body: JSON.stringify({
-      model: readEnv("OPENAI_MODEL") || "gpt-4o-mini",
+      model: runtime.openaiModel,
       temperature: 0.2,
       messages: [
         {
@@ -55,15 +69,15 @@ async function callOpenAi(prompt: string): Promise<string> {
 }
 
 async function callGrok(prompt: string): Promise<string> {
-  const key = readEnv("GROK_API_KEY") || readEnv("XAI_API_KEY");
+  const runtime = getCachedGuruRuntimeSecrets();
   const response = await fetch("https://api.x.ai/v1/chat/completions", {
     method: "POST",
     headers: {
-      authorization: `Bearer ${key}`,
+      authorization: `Bearer ${runtime.grokKey}`,
       "content-type": "application/json",
     },
     body: JSON.stringify({
-      model: readEnv("GROK_MODEL") || "grok-2-latest",
+      model: runtime.grokModel,
       temperature: 0.2,
       messages: [
         {
@@ -83,6 +97,7 @@ async function callGrok(prompt: string): Promise<string> {
 }
 
 export async function completeGuruPrompt(prompt: string, mockText: string): Promise<ProviderResult> {
+  await hydrateIntegrationRuntimeSecrets();
   const status = getGuruProviderStatus();
   if (!status.live_calls_enabled) {
     return { text: mockText, mocked: true, provider: "mock" };

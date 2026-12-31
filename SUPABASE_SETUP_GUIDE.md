@@ -535,9 +535,11 @@ Run **`aj_integrations_schema.sql`** after `schema.sql`. Confirm a recoverable b
 
 - Creates `aj_integrations` and `aj_integration_runs` with RLS for **active** `admin` / `super_admin`
 - Seeds n8n, Meta Lead Ads, WhatsApp, Email, Website leads, and AI providers as disabled, test mode on, not connected
-- Stores no API keys
+- Then run **`aj_integration_configuration_schema.sql`** for encrypted credential storage. The encryption key stays in `AJ_INTEGRATION_SECRETS_KEY`, outside the database
+- Super Admin saves credentials. APIs never return stored secrets
 - App: Admin sidebar **Administration → Integrations** → `/admin/integrations`
 - Local setup: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md`
+- Release checklist: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_RELEASE_CHECKLIST.md`
 - Test verification: `AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md`
 
 ### CRM Integration API Gateway (Phase 2–3, AJ-only)
