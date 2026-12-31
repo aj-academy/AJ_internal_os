@@ -9,6 +9,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 
 import { InAppNotificationsBell } from "@/components/layouts/InAppNotificationsBell";
 import { NotificationSoundControl } from "@/components/layouts/NotificationSoundControl";
+import { CrmSwitcher } from "@/components/layouts/CrmSwitcher";
 import { AppLogo } from "@/components/branding/AppLogo";
 import { disablePushOnThisDevice } from "@/lib/push/clientPush";
 
@@ -91,6 +92,7 @@ export const Topbar = memo(function Topbar({
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
+            <CrmSwitcher />
             <NotificationSoundControl />
             <InAppNotificationsBell fallbackTaskHref={notificationFallbackHref} />
             <Avatar className="hidden h-9 w-9 shrink-0 border border-[#e8dcc8] bg-[#faf3e3] sm:flex sm:h-10 sm:w-10">
