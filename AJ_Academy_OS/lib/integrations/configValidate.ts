@@ -1,5 +1,7 @@
 import { trimString } from "@/lib/security/validate";
 import {
+  AI_DEFAULT_PROVIDERS,
+  GEMINI_MODELS,
   GROK_MODELS,
   N8N_WORKFLOW_KEYS,
   OPENAI_MODELS,
@@ -44,10 +46,21 @@ export function parseConfigWrite(
     return { ok: true, publicConfig, secrets };
   }
 
+  if (configKey === "gemini") {
+    const model = trimString(body.model, 80) || "gemini-2.0-flash";
+    if (!(GEMINI_MODELS as readonly string[]).includes(model)) {
+      return { ok: false, error: "Choose a supported Gemini model." };
+    }
+    publicConfig.model = model;
+    const apiKey = optionalSecret(body.api_key);
+    if (apiKey) secrets.api_key = apiKey;
+    return { ok: true, publicConfig, secrets };
+  }
+
   if (configKey === "ai") {
     const selected = trimString(body.default_provider, 20) || "mock";
-    if (!["mock", "openai", "grok"].includes(selected)) {
-      return { ok: false, error: "Default AI provider must be mock, openai, or grok." };
+    if (!(AI_DEFAULT_PROVIDERS as readonly string[]).includes(selected)) {
+      return { ok: false, error: "Default AI provider must be mock, openai, grok, or gemini." };
     }
     publicConfig.default_provider = selected;
     return { ok: true, publicConfig, secrets };
@@ -78,6 +91,7 @@ export function parseConfigWrite(
       }
     }
     publicConfig.workflows = workflows;
+    publicConfig.allowed_actions = [...N8N_WORKFLOW_KEYS];
     const apiKey = optionalSecret(body.api_key);
     const signingSecret = optionalSecret(body.signing_secret);
     if (apiKey) secrets.api_key = apiKey;
@@ -98,6 +112,7 @@ export function parseConfigWrite(
     if (!["resend", "smtp"].includes(mode)) return { ok: false, error: "Email mode must be resend or smtp." };
     publicConfig.mode = mode;
     publicConfig.from_address = trimString(body.from_address, 200);
+    publicConfig.smtp_user = trimString(body.smtp_user, 200);
     const smtpHost = trimString(body.smtp_host, 200);
     if (smtpHost) {
       const parsedHost = parsePublicHostname(smtpHost, "SMTP host");
@@ -172,7 +187,7 @@ export async function validateSavedPublicConfig(
 
 export function publicConfigLooksConfigured(configKey: IntegrationConfigKey, publicConfig: PublicConfig, hasSecrets: boolean): boolean {
   if (configKey === "ai") return true;
-  if (configKey === "openai" || configKey === "grok") return hasSecrets;
+  if (configKey === "openai" || configKey === "grok" || configKey === "gemini") return hasSecrets;
   if (configKey === "n8n") return Boolean(publicConfig.base_url) && hasSecrets;
   if (configKey === "whatsapp") return Boolean(publicConfig.phone_number_id) && hasSecrets;
   if (configKey === "email") {

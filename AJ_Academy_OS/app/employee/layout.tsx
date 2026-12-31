@@ -5,6 +5,7 @@ import { requireRole } from "@/lib/auth/requireRole";
 
 const employeeSidebarItems = [
   { label: "Dashboard", href: "/employee/dashboard" },
+  { label: "GURU AI", href: "/employee/guru" },
   { label: "My Attendance", href: "/employee/attendance" },
   { label: "My Tasks", href: "/employee/my-tasks" },
   { label: "My Reports", href: "/employee/reports" },

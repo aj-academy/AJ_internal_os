@@ -1,4 +1,5 @@
 import { hydrateIntegrationRuntimeSecrets, getCachedGuruRuntimeSecrets } from "@/lib/integrations/runtimeSecrets";
+import { PINNED_PROVIDER_HOSTS } from "@/lib/integrations/ssrf";
 import type { GuruProviderStatus } from "@/types/guru-command-centre";
 
 function readEnv(name: string): string {
@@ -13,22 +14,31 @@ export function getGuruProviderStatus(): GuruProviderStatus {
   const runtime = getCachedGuruRuntimeSecrets();
   const openai = Boolean(runtime.openaiKey);
   const grok = Boolean(runtime.grokKey);
-  const credentialsReady = openai || grok;
-  const live_calls_enabled = credentialsReady && liveProviderCallsAllowed();
+  const gemini = Boolean(runtime.geminiKey);
   const preferred = runtime.defaultProvider;
+  const selectedReady =
+    preferred === "openai"
+      ? runtime.openaiReady
+      : preferred === "grok"
+        ? runtime.grokReady
+        : preferred === "gemini"
+          ? runtime.geminiReady
+          : false;
+  const live_calls_enabled =
+    runtime.aiEnabled && preferred !== "mock" && selectedReady && liveProviderCallsAllowed();
   const active =
-    live_calls_enabled && preferred === "grok" && grok
-      ? "grok"
-      : live_calls_enabled && preferred === "openai" && openai
-        ? "openai"
-        : live_calls_enabled
-          ? openai
-            ? "openai"
-            : "grok"
+    live_calls_enabled && preferred === "openai"
+      ? "openai"
+      : live_calls_enabled && preferred === "grok"
+        ? "grok"
+        : live_calls_enabled && preferred === "gemini"
+          ? "gemini"
           : "mock";
   return {
     openai_configured: openai,
     grok_configured: grok,
+    gemini_configured: gemini,
+    default_provider: preferred,
     live_calls_enabled,
     active_provider: active,
   };
@@ -37,12 +47,12 @@ export function getGuruProviderStatus(): GuruProviderStatus {
 type ProviderResult = {
   text: string;
   mocked: boolean;
-  provider: "openai" | "grok" | "mock";
+  provider: "openai" | "grok" | "gemini" | "mock";
 };
 
-async function callOpenAi(prompt: string): Promise<string> {
+async function callOpenAi(prompt: string, json = false): Promise<string> {
   const runtime = getCachedGuruRuntimeSecrets();
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+  const response = await fetch(`https://${PINNED_PROVIDER_HOSTS.openai}/v1/chat/completions`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${runtime.openaiKey}`,
@@ -51,6 +61,7 @@ async function callOpenAi(prompt: string): Promise<string> {
     body: JSON.stringify({
       model: runtime.openaiModel,
       temperature: 0.2,
+      ...(json ? { response_format: { type: "json_object" } } : {}),
       messages: [
         {
           role: "system",
@@ -70,7 +81,7 @@ async function callOpenAi(prompt: string): Promise<string> {
 
 async function callGrok(prompt: string): Promise<string> {
   const runtime = getCachedGuruRuntimeSecrets();
-  const response = await fetch("https://api.x.ai/v1/chat/completions", {
+  const response = await fetch(`https://${PINNED_PROVIDER_HOSTS.grok}/v1/chat/completions`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${runtime.grokKey}`,
@@ -96,7 +107,31 @@ async function callGrok(prompt: string): Promise<string> {
   return text;
 }
 
-export async function completeGuruPrompt(prompt: string, mockText: string): Promise<ProviderResult> {
+async function callGemini(prompt: string): Promise<string> {
+  const runtime = getCachedGuruRuntimeSecrets();
+  const response = await fetch(
+    `https://${PINNED_PROVIDER_HOSTS.gemini}/v1beta/models/${encodeURIComponent(runtime.geminiModel)}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-goog-api-key": runtime.geminiKey,
+      },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+      }),
+    },
+  );
+  if (!response.ok) throw new Error("Gemini request failed.");
+  const payload = (await response.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const text = payload.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("").trim();
+  if (!text) throw new Error("Gemini returned an empty response.");
+  return text;
+}
+
+export async function completeGuruPrompt(prompt: string, mockText: string, json = false): Promise<ProviderResult> {
   await hydrateIntegrationRuntimeSecrets();
   const status = getGuruProviderStatus();
   if (!status.live_calls_enabled) {
@@ -104,7 +139,10 @@ export async function completeGuruPrompt(prompt: string, mockText: string): Prom
   }
   try {
     if (status.active_provider === "openai") {
-      return { text: await callOpenAi(prompt), mocked: false, provider: "openai" };
+      return { text: await callOpenAi(prompt, json), mocked: false, provider: "openai" };
+    }
+    if (status.active_provider === "gemini") {
+      return { text: await callGemini(prompt), mocked: false, provider: "gemini" };
     }
     return { text: await callGrok(prompt), mocked: false, provider: "grok" };
   } catch {

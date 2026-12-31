@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { formatDateTimeIST } from "@/lib/datetime";
+import { GuruVoiceControls } from "@/components/guru/GuruVoiceControls";
 import type {
   GuruCommandAction,
   GuruCommandExecution,
@@ -54,7 +55,13 @@ function previewText(value: unknown): string {
   }
 }
 
-export function GuruCommandCentreWorkbench() {
+export function GuruCommandCentreWorkbench({
+  apiBase = "/api/admin/guru/command-center",
+  showGateway = true,
+}: {
+  apiBase?: string;
+  showGateway?: boolean;
+}) {
   const [command, setCommand] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -87,7 +94,7 @@ export function GuruCommandCentreWorkbench() {
       setLoading(true);
       setError(null);
       const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
-      const res = await fetch(`/api/admin/guru/command-center${qs}`);
+      const res = await fetch(`${apiBase}${qs}`);
       const payload = (await res.json()) as BootstrapPayload;
       if (!res.ok) {
         setError(payload.error ?? "Could not load the Command Centre.");
@@ -97,10 +104,11 @@ export function GuruCommandCentreWorkbench() {
       applyPayload(payload);
       setLoading(false);
     },
-    [applyPayload],
+    [apiBase, applyPayload],
   );
 
   const loadGateway = useCallback(async () => {
+    if (!showGateway) return;
     const res = await fetch("/api/admin/integrations/gateway");
     const payload = (await res.json()) as GatewayStatus & { error?: string };
     if (!res.ok) return;
@@ -110,7 +118,7 @@ export function GuruCommandCentreWorkbench() {
       live_writes: payload.live_writes,
       outbound_automation: payload.outbound_automation,
     });
-  }, []);
+  }, [showGateway]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -125,7 +133,7 @@ export function GuruCommandCentreWorkbench() {
     if (!text || submitting) return;
     setSubmitting(true);
     setError(null);
-    const res = await fetch("/api/admin/guru/command-center", {
+    const res = await fetch(apiBase, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ command: text, session_id: turn?.session.id }),
@@ -147,7 +155,7 @@ export function GuruCommandCentreWorkbench() {
     if (!pendingAction || deciding) return;
     setDeciding(decision);
     setError(null);
-    const res = await fetch("/api/admin/guru/command-center/actions", {
+    const res = await fetch(`${apiBase}/actions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action_id: pendingAction.id, decision }),
@@ -167,7 +175,7 @@ export function GuruCommandCentreWorkbench() {
       <PageHeader
         kicker="GURU AI"
         title="Command Centre"
-        description="Ask GURU to analyse AJ CRM work, draft outreach, and prepare reports. External messages, CRM writes, and n8n workflows stay blocked until a human approves, and this phase records dry-runs only."
+        description="Speak or type in Tamil, English, Tanglish, or Hindi. GURU asks for missing details, then waits for approval before CRM writes, messages, or n8n workflows."
         actions={
           <div className="flex flex-wrap gap-2">
             <Badge variant={providers?.live_calls_enabled ? "default" : "secondary"}>
@@ -275,6 +283,12 @@ export function GuruCommandCentreWorkbench() {
                 </p>
               )}
             </div>
+            <GuruVoiceControls
+              apiBase={apiBase}
+              disabled={submitting}
+              speakText={turn?.messages.filter((message) => message.role === "assistant").at(-1)?.content}
+              onTranscript={(text) => setCommand(text)}
+            />
             <form
               className="flex flex-col gap-2 sm:flex-row"
               onSubmit={(event) => {
@@ -285,7 +299,7 @@ export function GuruCommandCentreWorkbench() {
               <Input
                 value={command}
                 onChange={(event) => setCommand(event.target.value)}
-                placeholder="Ask GURU to analyse leads, draft a message, or prepare a report"
+                placeholder="Edit the transcription or type a command"
                 maxLength={2000}
                 aria-label="Command input"
               />
@@ -368,6 +382,8 @@ export function GuruCommandCentreWorkbench() {
               <p>Knowledge source: {knowledgeSource}</p>
               <p>OpenAI configured: {providers?.openai_configured ? "yes" : "no"}</p>
               <p>Grok configured: {providers?.grok_configured ? "yes" : "no"}</p>
+              <p>Gemini configured: {providers?.gemini_configured ? "yes" : "no"}</p>
+              <p>Default provider: {providers?.default_provider ?? "mock"}</p>
               <p>Provider calls: {providers?.live_calls_enabled ? "enabled" : "disabled"}</p>
               <p>Gateway: {gateway ? `${gateway.enabled ? "enabled" : "disabled"} · ${gateway.mode}` : "loading"}</p>
               <p>Gateway live writes: {gateway?.live_writes ? "on" : "off"}</p>

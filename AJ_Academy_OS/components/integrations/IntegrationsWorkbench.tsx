@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { formatDateTimeIST } from "@/lib/datetime";
 import {
+  GEMINI_MODELS,
   GROK_MODELS,
   INTEGRATION_DISPLAY_STATUS_LABELS,
   N8N_WORKFLOW_KEYS,
@@ -62,7 +63,7 @@ function statusLabel(row: IntegrationRecord): string {
 }
 
 function configKeysForProvider(provider: IntegrationProvider): IntegrationConfigKey[] {
-  if (provider === "ai") return ["openai", "grok", "ai"];
+  if (provider === "ai") return ["openai", "grok", "gemini", "ai"];
   return [provider];
 }
 
@@ -373,6 +374,45 @@ export function IntegrationsWorkbench() {
                 "Not configured"}
             </p>
           </div>
+          <div className="space-y-2 rounded-xl border border-[#e8dcc8] p-3">
+            <p className="text-sm font-medium text-[#3d3428]">Google Gemini</p>
+            {renderSecretField("gemini", "api_key", "API key")}
+            <label className="block space-y-1 text-xs text-[#6b5d4d]">
+              <span>Model</span>
+              <select
+                className={selectClass}
+                value={draftValue("gemini", "model", asString(configMap.get("gemini")?.public_config.model) || "gemini-2.0-flash")}
+                onChange={(event) => setDraft("gemini", "model", event.target.value)}
+                disabled={!canConfigure}
+              >
+                {GEMINI_MODELS.map((model) => (
+                  <option key={model} value={model}>
+                    {model}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {canConfigure ? (
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => void saveConfig("gemini")} disabled={busyKey !== null}>
+                  Save Configuration
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => void testConfig("gemini")} disabled={busyKey !== null}>
+                  Test Connection
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => void disconnectConfig("gemini")} disabled={busyKey !== null}>
+                  Disconnect
+                </Button>
+              </div>
+            ) : null}
+            <p className="text-xs text-[#8a7a65]">
+              {configMap.get("gemini")?.last_test_error ??
+                INTEGRATION_DISPLAY_STATUS_LABELS[
+                  (configMap.get("gemini")?.connection_status as IntegrationDisplayStatus) || "not_configured"
+                ] ??
+                "Not configured"}
+            </p>
+          </div>
           <label className="block space-y-1 text-xs text-[#6b5d4d]">
             <span>Default AI provider</span>
             <select
@@ -384,6 +424,7 @@ export function IntegrationsWorkbench() {
               <option value="mock">Mock</option>
               <option value="openai">OpenAI</option>
               <option value="grok">Grok</option>
+              <option value="gemini">Gemini</option>
             </select>
           </label>
           {canConfigure ? (
@@ -464,6 +505,12 @@ export function IntegrationsWorkbench() {
               disabled={!canConfigure}
             />
             {renderSecretField("email", "api_key", "API key")}
+            <Input
+              placeholder="SMTP user"
+              value={draftValue("email", "smtp_user", asString(current?.public_config.smtp_user))}
+              onChange={(event) => setDraft("email", "smtp_user", event.target.value)}
+              disabled={!canConfigure}
+            />
             <Input
               placeholder="SMTP host"
               value={draftValue("email", "smtp_host", asString(current?.public_config.smtp_host))}

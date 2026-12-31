@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "test:gateway": "npx --yes tsx --test lib/integrations/gateway/gateway.test.ts lib/integrations/gateway/gateway.readiness.test.ts lib/integrations/gateway/gateway.http.test.ts",
-    "test:command-centre": "npx --yes tsx --test lib/guru/command-centre/command-centre.test.ts",
+    "test:command-centre": "npx --yes tsx --test lib/guru/command-centre/command-centre.test.ts lib/guru/command-centre/voice-intent.test.ts",
     "test:command-centre:sql": "node scripts/verify-command-centre-sql.mjs",
     "test:integrations": "npx --yes tsx --test lib/integrations/configuration.test.ts",
     "test:integrations:sql": "node scripts/verify-integration-configuration-sql.mjs",

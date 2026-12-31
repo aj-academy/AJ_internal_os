@@ -1,5 +1,12 @@
 export const GURU_COMMAND_CAPABILITIES = [
   "lead_generation",
+  "lead_create",
+  "lead_search",
+  "college_visit_record",
+  "counselling_update",
+  "follow_up_reminder",
+  "task_assign",
+  "n8n_workflow_request",
   "crm_lead_analysis",
   "follow_up_planning",
   "whatsapp_draft",
@@ -103,6 +110,22 @@ export type GuruCrmSnapshot = {
 export type GuruProviderStatus = {
   openai_configured: boolean;
   grok_configured: boolean;
+  gemini_configured: boolean;
+  default_provider: "openai" | "grok" | "gemini" | "mock";
   live_calls_enabled: boolean;
-  active_provider: "openai" | "grok" | "mock";
+  active_provider: "openai" | "grok" | "gemini" | "mock";
+};
+
+export type GuruIntentResult = {
+  action: GuruCommandCapability;
+  company: "aj" | "bb";
+  records: Array<{ id: string; name: string; phone?: string }>;
+  required_fields: string[];
+  missing_fields: string[];
+  datetime: { date: string; timezone: "Asia/Kolkata" } | null;
+  requires_approval: boolean;
+  crm_api: string | null;
+  n8n_workflow: string | null;
+  clarification: string | null;
+  invented_details: false;
 };

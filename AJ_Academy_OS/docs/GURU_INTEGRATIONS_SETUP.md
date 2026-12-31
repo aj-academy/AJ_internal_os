@@ -21,12 +21,12 @@ Admin page for provider flags, encrypted configuration, and connection tests. n8
 
 - Providers: n8n, Meta Lead Ads, WhatsApp, Email, Website leads, and AI providers.
 - Cards show Configure / Edit Configuration, Save Configuration, Test Connection, and Disconnect.
-- OpenAI and Grok have separate API key, model, and default-provider settings.
+- OpenAI, Grok, and Gemini have separate API key, model, and default-provider settings. One paid provider is enough.
 - Connection tests call the provider with a read-only or health request. They do not send messages, import leads, write CRM rows, or trigger n8n workflows.
 - Super Admin only can save, test, or disconnect credentials.
 - Stored secrets are encrypted and masked. The browser never receives the original secret.
 - Statuses: Not configured, Configured, Connected, Connection failed, Disabled.
-- Command Centre reads the same stored OpenAI/Grok settings. Live model calls stay off unless `GURU_LIVE_PROVIDER_CALLS=true`.
+- Command Centre reads the same stored OpenAI/Grok/Gemini settings. Live model calls stay off unless `GURU_LIVE_PROVIDER_CALLS=true`. Mock and disconnected defaults are respected.
 - The Integration Gateway can use the stored n8n signing secret when `AJ_INTEGRATION_HMAC_SECRET` is unset. Gateway access and live writes stay disabled by default.
 - Existing staff email send and WhatsApp `wa.me` compose are unchanged.
 

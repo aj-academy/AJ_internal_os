@@ -72,6 +72,11 @@ if (authRead.status === 0) {
   throw new Error("Authenticated role was able to read provider secrets.");
 }
 
+const geminiSeed = scalar("select count(*) from public.aj_integration_provider_configs where config_key = 'gemini';");
+if (geminiSeed !== "1") {
+  throw new Error("Gemini configuration row was not seeded.");
+}
+
 const clientsAfter = scalar("select count(*) from public.clients;");
 if (clientsBefore !== clientsAfter) {
   throw new Error(`Client count changed from ${clientsBefore} to ${clientsAfter}.`);

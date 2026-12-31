@@ -29,6 +29,10 @@ type MemoryRow = StoredProviderConfig & { secrets: Record<string, string> };
 const memory = new Map<IntegrationConfigKey, MemoryRow>();
 let useMemory = false;
 
+export function isIntegrationConfigMemoryEnabled() {
+  return useMemory;
+}
+
 export function setIntegrationConfigMemoryForTests(enabled: boolean) {
   useMemory = enabled;
   memory.clear();
@@ -286,7 +290,7 @@ export function displayStatusForProvider(input: {
   if (!input.enabled) return "disabled";
   const related =
     input.provider === "ai"
-      ? input.configs.filter((row) => row.config_key === "openai" || row.config_key === "grok" || row.config_key === "ai")
+      ? input.configs.filter((row) => row.config_key === "openai" || row.config_key === "grok" || row.config_key === "gemini" || row.config_key === "ai")
       : input.configs.filter((row) => row.config_key === input.provider);
   if (related.some((row) => row.connection_status === "connected")) return "connected";
   if (related.some((row) => row.connection_status === "connection_failed")) return "connection_failed";

@@ -32,7 +32,10 @@ export async function GET(request: Request) {
   }
 
   try {
-    const sessions = await listCommandCentreSessions();
+    const sessions = await listCommandCentreSessions({
+      id: session.user.id,
+      role: session.profile.role || "admin",
+    });
     const turn = sessionId ? await loadCommandCentreSession(sessionId) : null;
     if (sessionId && !turn) {
       return NextResponse.json({ error: "Command session not found." }, { status: 404 });
@@ -66,6 +69,7 @@ export async function POST(request: Request) {
       sessionId: payload.session_id,
       brand: payload.brand,
       actorId: session.user.id,
+      actorRole: session.profile.role || "admin",
     });
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: result.status });

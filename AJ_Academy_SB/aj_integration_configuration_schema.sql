@@ -71,6 +71,7 @@ create table if not exists public.aj_integration_provider_configs (
     check (config_key in (
       'openai',
       'grok',
+      'gemini',
       'ai',
       'n8n',
       'whatsapp',
@@ -126,10 +127,27 @@ grant select on table public.aj_integration_provider_configs to authenticated;
 grant all on table public.aj_integration_provider_configs to service_role;
 grant all on table public.aj_integration_provider_secrets to service_role;
 
+alter table public.aj_integration_provider_configs
+  drop constraint if exists aj_integration_provider_configs_config_key_check;
+alter table public.aj_integration_provider_configs
+  add constraint aj_integration_provider_configs_config_key_check
+  check (config_key in (
+    'openai',
+    'grok',
+    'gemini',
+    'ai',
+    'n8n',
+    'whatsapp',
+    'email',
+    'meta_lead_ads',
+    'website'
+  ));
+
 insert into public.aj_integration_provider_configs (config_key, public_config, connection_status)
 values
   ('openai', '{}'::jsonb, 'not_configured'),
   ('grok', '{}'::jsonb, 'not_configured'),
+  ('gemini', '{}'::jsonb, 'not_configured'),
   ('ai', '{"default_provider":"mock"}'::jsonb, 'not_configured'),
   ('n8n', '{}'::jsonb, 'not_configured'),
   ('whatsapp', '{}'::jsonb, 'not_configured'),

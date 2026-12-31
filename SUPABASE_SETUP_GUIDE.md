@@ -526,6 +526,7 @@ Run **`aj_guru_command_centre_schema.sql`** after `aj_guru_knowledge_schema.sql`
 - Provider calls stay disabled until OpenAI/Grok credentials are configured and `GURU_LIVE_PROVIDER_CALLS=true`
 - Human approval is required before external communication, CRM writes, or n8n workflow execution; this phase records dry-runs only
 - App: Admin sidebar **Company Resources → GURU AI – Command Centre** → `/admin/guru/command-center`
+- Employees: **GURU AI** → `/employee/guru` for role-limited voice and typed commands
 - Local setup: `AJ_Academy_OS/docs/GURU_COMMAND_CENTRE.md`
 - Release candidate: `AJ_Academy_OS/docs/GURU_COMMAND_CENTRE_RELEASE_CANDIDATE.md`
 
@@ -535,7 +536,7 @@ Run **`aj_integrations_schema.sql`** after `schema.sql`. Confirm a recoverable b
 
 - Creates `aj_integrations` and `aj_integration_runs` with RLS for **active** `admin` / `super_admin`
 - Seeds n8n, Meta Lead Ads, WhatsApp, Email, Website leads, and AI providers as disabled, test mode on, not connected
-- Then run **`aj_integration_configuration_schema.sql`** for encrypted credential storage. The encryption key stays in `AJ_INTEGRATION_SECRETS_KEY`, outside the database
+- Then run **`aj_integration_configuration_schema.sql`** for encrypted credential storage, including Gemini. The encryption key stays in `AJ_INTEGRATION_SECRETS_KEY`, outside the database
 - Super Admin saves credentials. APIs never return stored secrets
 - App: Admin sidebar **Administration → Integrations** → `/admin/integrations`
 - Local setup: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md`

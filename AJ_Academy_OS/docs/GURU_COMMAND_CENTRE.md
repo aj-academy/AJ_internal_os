@@ -21,12 +21,13 @@ The script is additive and AJ-only (`brand = 'aj'`). RLS allows **active** `admi
 
 ## Behaviour
 
-- Capabilities: lead generation, CRM lead analysis, follow-up planning, WhatsApp drafting, email drafting, proposal preparation, daily business reports, and social media content planning.
-- A capability registry maps those commands to existing CRM APIs and separately hosted n8n workflow names. n8n is not rebuilt or triggered here.
-- Approved company information is read from **`public.aj_guru_knowledge_published` only**.
-- OpenAI and Grok adapters are server-side. Provider calls stay disabled until credentials are configured **and** `GURU_LIVE_PROVIDER_CALLS=true`. Simulated answers are labelled **Mock result**.
+- Push-to-talk voice plus typed commands. Tamil, English, Tanglish, Hindi, and mixed sentences are accepted. The microphone records only while the user holds the button.
+- Structured intent detection maps the request to a registered workflow. Missing names, phones, or dates trigger a clarification. GURU does not invent contact details.
+- Capabilities include lead create/search, college visits, counselling updates, follow-up reminders, task assignment, reports, WhatsApp/email drafts, proposals, and registered n8n workflow requests.
+- Employees use `/employee/guru` with their own conversation history and cannot approve consequential actions. Admins continue to use `/admin/guru/command-center`.
+- OpenAI, Grok, and Gemini adapters are server-side. The selected default provider is used only when that provider is enabled, connected, and `GURU_LIVE_PROVIDER_CALLS=true`. Mock stays mock. A disconnected default is never silently replaced by another paid provider.
 - Human approval is required before external communication, CRM modification, or workflow execution.
-- After approval, this phase still records a dry-run. No WhatsApp, email, social post, CRM write, or n8n workflow is executed.
+- After approval, live CRM writes and outbound n8n calls stay off unless later flags are enabled. Duplicate workflow execution is ignored.
 - Birthmark Brahma commands fail closed. BB execution remains unavailable until its separate gateway exists. The existing AJ/BB CRM switcher is unchanged.
 - Command history, action approvals, and execution records are stored in the Command Centre tables.
 

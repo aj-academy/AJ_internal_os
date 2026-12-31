@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireActiveAdminApi } from "@/lib/guru/auth";
+import { hydrateIntegrationRuntimeSecrets } from "@/lib/integrations/runtimeSecrets";
 import { commandCentreBootstrap, decideCommandAction } from "@/lib/guru/command-centre/engine";
 import { commandCentreTableMissingMessage } from "@/lib/guru/command-centre/store";
 
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   const session = await requireActiveAdminApi();
   if (session.response || !session.user) return session.response!;
+  await hydrateIntegrationRuntimeSecrets();
 
   let body: unknown;
   try {
@@ -23,6 +25,7 @@ export async function POST(request: Request) {
       actionId: payload.action_id,
       decision: payload.decision,
       actorId: session.user.id,
+      actorRole: session.profile.role || "admin",
     });
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: result.status });

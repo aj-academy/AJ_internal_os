@@ -43,8 +43,8 @@ beforeEach(() => {
 });
 
 describe("GURU Command Centre", () => {
-  test("maps the eight initial capabilities", () => {
-    assert.equal(GURU_CAPABILITY_REGISTRY.length, 8);
+  test("maps the registered capabilities", () => {
+    assert.ok(GURU_CAPABILITY_REGISTRY.length >= 8);
     assert.equal(classifyCommand("Draft a WhatsApp follow-up").id, "whatsapp_draft");
     assert.equal(classifyCommand("Prepare today's AJ business report.").id, "daily_business_report");
     assert.equal(classifyCommand("Plan this week's social media posts").id, "social_content_planning");

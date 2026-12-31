@@ -68,6 +68,25 @@ export function buildMockReply(
       },
     };
   }
+  if (
+    capability.id === "lead_create" ||
+    capability.id === "lead_search" ||
+    capability.id === "college_visit_record" ||
+    capability.id === "counselling_update" ||
+    capability.id === "follow_up_reminder" ||
+    capability.id === "task_assign" ||
+    capability.id === "n8n_workflow_request"
+  ) {
+    return {
+      reply: `${header}\n\n${capability.summary}\n\nCommand: ${command}\n\nApproval is required before any CRM write or workflow execution. Missing details are never invented.\n\n${knowledgeText}`,
+      preview: {
+        type: capability.id,
+        crm_apis: capability.crmApis,
+        n8n_workflows: capability.n8nWorkflows,
+        live_writes: false,
+      },
+    };
+  }
   if (capability.id === "lead_generation") {
     return {
       reply: `${header}\n\nLead generation request prepared for the existing website intake gateway and hosted n8n workflow. Execution stays blocked until approval, and this phase records a dry-run only.\n\nCommand: ${command}\n\n${knowledgeText}`,

@@ -113,9 +113,22 @@ export async function assertPublicHostname(value: string, label = "Host"): Promi
   return assertPublicHttpsUrl(parsed.url.toString(), label);
 }
 
+export async function fetchPublicHttps(url: string, init: RequestInit = {}, label = "URL"): Promise<Response> {
+  const first = await assertPublicHttpsUrl(url, label);
+  if (!first.ok) throw new Error(first.error);
+  const second = await assertPublicHttpsUrl(url, label);
+  if (!second.ok) throw new Error(second.error);
+  return fetch(second.url.toString(), {
+    ...init,
+    redirect: "error",
+    signal: init.signal ?? AbortSignal.timeout(8000),
+  });
+}
+
 export const PINNED_PROVIDER_HOSTS = {
   openai: "api.openai.com",
   grok: "api.x.ai",
+  gemini: "generativelanguage.googleapis.com",
   meta: "graph.facebook.com",
   resend: "api.resend.com",
 } as const;

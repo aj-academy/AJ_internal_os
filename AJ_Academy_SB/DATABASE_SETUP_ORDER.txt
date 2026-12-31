@@ -229,6 +229,7 @@ GURU AI Command Centre (AJ-only, additive)
   Run after aj_guru_knowledge_schema.sql. Confirm a recoverable backup before applying to the live AJ project.
   Do not apply this SQL until production migration is explicitly approved.
   App: Admin → Company Resources → GURU AI – Command Centre (`/admin/guru/command-center`)
+  Employees: `/employee/guru` with role-limited voice commands.
   Setup: AJ_Academy_OS/docs/GURU_COMMAND_CENTRE.md
   Release candidate: AJ_Academy_OS/docs/GURU_COMMAND_CENTRE_RELEASE_CANDIDATE.md
   Provider calls stay disabled until credentials are configured. Live CRM writes and outbound messages stay off.
@@ -242,7 +243,7 @@ GURU AI integration settings (AJ-only, additive)
   Verification: AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md
 
 GURU AI integration configuration (AJ-only, additive)
-  aj_integration_configuration_schema.sql — public provider settings + encrypted secret rows.
+  aj_integration_configuration_schema.sql — public provider settings + encrypted secret rows, including Gemini.
   Secrets table is service_role only. Encryption key is AJ_INTEGRATION_SECRETS_KEY, outside the database.
   Run after aj_integrations_schema.sql. Confirm a recoverable backup before applying to the live AJ project.
   Do not apply this SQL until production migration is explicitly approved.
