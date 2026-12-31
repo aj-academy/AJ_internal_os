@@ -18,6 +18,15 @@ export function isGatewayScope(value: string): value is GatewayScope {
   return (GATEWAY_SCOPES as readonly string[]).includes(value);
 }
 
+export function requiredScopeForN8nAction(action: string): GatewayScope | null {
+  if (action === "lead.intake" || action === "lead.assign" || action === "lead.update_status") return "leads.write";
+  if (action === "lead.add_activity") return "activities.write";
+  if (action === "lead.create_followup") return "followups.write";
+  if (action === "task.create") return "tasks.write";
+  if (action === "report.daily") return "reports.read";
+  return null;
+}
+
 export function requiredScopeForAction(action: string): GatewayScope | null {
   if (action === "health") return null;
   if (action === "runs") return "runs.read";

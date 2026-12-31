@@ -19,9 +19,25 @@ export type LiveLeadRow = {
 export type LiveCrmDb = {
   listLeads(): Promise<LiveLeadRow[]>;
   getLead(id: string): Promise<LiveLeadRow | null>;
+  findDuplicateLead(phone: string, email: string): Promise<{ id: string; matchedOn: "phone" | "email" } | null>;
   insertLead(row: Record<string, unknown>): Promise<LiveLeadRow>;
+  claimLeadKeys(clientId: string, phone: string, email: string): Promise<boolean>;
+  createLeadTxn(input: {
+    leadName: string;
+    phone: string;
+    email: string;
+    source: string;
+    status: string;
+    assignedTo: string | null;
+    notes: string;
+  }): Promise<{ ok: true; lead: LiveLeadRow } | { ok: false; duplicate: true; id: string | null; matchedOn: "phone" | "email" }>;
   updateLead(id: string, patch: Record<string, unknown>): Promise<LiveLeadRow | null>;
-  insertFollowup(row: Record<string, unknown>): Promise<Record<string, unknown>>;
+  createFollowupTxn(input: {
+    leadId: string;
+    followUpDate: string;
+    followUpType: string;
+    notes: string;
+  }): Promise<Record<string, unknown>>;
   listFollowups(leadId: string): Promise<Record<string, unknown>[]>;
   insertTask(row: Record<string, unknown>): Promise<Record<string, unknown>>;
   getTask(id: string): Promise<Record<string, unknown> | null>;
@@ -29,6 +45,7 @@ export type LiveCrmDb = {
   updateTask(id: string, patch: Record<string, unknown>): Promise<Record<string, unknown> | null>;
   insertActivity(row: Record<string, unknown>): Promise<Record<string, unknown>>;
   listActivities(leadId?: string): Promise<Record<string, unknown>[]>;
+  dailyReport(date: string): Promise<Record<string, unknown>>;
   getPerson(id: string): Promise<DirectoryPerson | null>;
 };
 

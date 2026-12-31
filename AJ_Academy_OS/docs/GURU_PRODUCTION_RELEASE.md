@@ -8,7 +8,7 @@ Do not apply SQL, merge to `main`, or deploy until the remaining blockers in the
 
 All providers must stay disabled. Do not send messages or trigger external automation.
 
-Phase 2–3 CRM Integration Gateway work lives on `feat/crm-integration-api-gateway` and `feat/crm-integration-gateway-hardening`. It does not unblock this production release. Gateway access and live CRM writes stay disabled. Do not apply `aj_integration_gateway_schema.sql` until a recoverable backup exists.
+Phase 2–3 CRM Integration Gateway work lives on `feat/crm-integration-api-gateway`, `feat/crm-integration-gateway-hardening`, and `feat/crm-integration-gateway-readiness`. It does not unblock this production release. Gateway access and live CRM writes stay disabled. Do not apply `aj_integration_gateway_schema.sql` until a recoverable backup exists. Apply the three GURU files only in the order in [GURU_RELEASE_SEQUENCE.md](./GURU_RELEASE_SEQUENCE.md).
 
 ## Preconditions
 
@@ -19,6 +19,12 @@ Phase 2–3 CRM Integration Gateway work lives on `feat/crm-integration-api-gate
 5. Production env already has `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` for this same project. Do not put those values in git.
 
 ## Migration sequence (after approval)
+
+Use the consolidated order in [GURU_RELEASE_SEQUENCE.md](./GURU_RELEASE_SEQUENCE.md). The three files are:
+
+1. `aj_guru_knowledge_schema.sql`
+2. `aj_integrations_schema.sql`
+3. `aj_integration_gateway_schema.sql`
 
 In the Supabase SQL Editor for `urgqnaxzeffgwfnlbixv`:
 

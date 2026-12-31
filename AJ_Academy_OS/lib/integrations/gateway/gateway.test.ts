@@ -6,6 +6,7 @@ import { createFakeLiveDb } from "./adapters/fakeLiveDb";
 import { handleGatewayRequest } from "./dispatch";
 import { buildCanonicalPayload, sha256Hex, signGatewayPayload } from "./hmac";
 import { resetMockStore } from "./mockStore";
+import { setLiveStoreProbeForTests } from "./persistRemote";
 
 const HMAC_KEY = "gateway-test-hmac-key";
 const MACHINE_TOKEN = "gateway-test-machine-token";
@@ -21,6 +22,7 @@ function enableGateway() {
   delete process.env.AJ_INTEGRATION_LIVE_WRITES;
   delete process.env.AJ_INTEGRATION_CREDENTIALS;
   setLiveDbOverrideForTests(null);
+  setLiveStoreProbeForTests(null);
 }
 
 function disableGateway() {
@@ -30,6 +32,7 @@ function disableGateway() {
   delete process.env.AJ_INTEGRATION_DATA_MODE;
   delete process.env.AJ_INTEGRATION_LIVE_WRITES;
   delete process.env.AJ_INTEGRATION_CREDENTIALS;
+  setLiveStoreProbeForTests(null);
 }
 
 function jsonRequest(
@@ -436,6 +439,7 @@ describe("CRM live adapter", () => {
     enableGateway();
     process.env.AJ_INTEGRATION_DATA_MODE = "live";
     delete process.env.AJ_INTEGRATION_LIVE_WRITES;
+    setLiveStoreProbeForTests(async () => true);
     setLiveDbOverrideForTests(
       createFakeLiveDb({
         people: [{ id: ASSIGNEE, role: "employee", status: "active" }],
@@ -473,6 +477,7 @@ describe("CRM live adapter", () => {
 
   test("writes to the fake live adapter only when live writes are enabled", async () => {
     process.env.AJ_INTEGRATION_LIVE_WRITES = "true";
+    setLiveStoreProbeForTests(async () => true);
     const db = createFakeLiveDb({
       people: [{ id: ASSIGNEE, role: "employee", status: "active" }],
     });

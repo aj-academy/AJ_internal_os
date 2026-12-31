@@ -3,10 +3,12 @@ import { clientIp } from "@/lib/security/rateLimit";
 import { authenticateGatewayRequest, resolveGatewayBrand } from "./auth";
 import { GATEWAY_RATE_LIMIT, getGatewayConfig } from "./config";
 import {
+  GatewayStoreUnavailableError,
+  assertLiveSecurityStore,
+  claimIdempotency,
+  completeIdempotency,
   hitDistributedRateLimit,
-  loadIdempotentResult,
   readGatewayLogs,
-  storeIdempotentResult,
   writeGatewayLog,
 } from "./persistRemote";
 import {
@@ -149,7 +151,24 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
     );
   }
 
-  const limited = await hitDistributedRateLimit(`gateway:${clientIp(request)}`, GATEWAY_RATE_LIMIT.limit, GATEWAY_RATE_LIMIT.windowMs);
+  try {
+    await assertLiveSecurityStore();
+  } catch (error) {
+    if (error instanceof GatewayStoreUnavailableError) {
+      return withHeaders({ status: 503, body: { error: error.message, live_writes: false } }, correlationId);
+    }
+    throw error;
+  }
+
+  let limited;
+  try {
+    limited = await hitDistributedRateLimit(`gateway:${clientIp(request)}`, GATEWAY_RATE_LIMIT.limit, GATEWAY_RATE_LIMIT.windowMs);
+  } catch (error) {
+    if (error instanceof GatewayStoreUnavailableError) {
+      return withHeaders({ status: 503, body: { error: error.message, live_writes: false } }, correlationId);
+    }
+    throw error;
+  }
   if (!limited.ok) {
     return withHeaders(
       {
@@ -194,7 +213,18 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
     return result;
   }
 
-  const auth = await authenticateGatewayRequest(request, rawBody, action.type);
+  const n8nAction = action.type === "n8n.callback" ? trimText(body?.action, 80) : "";
+  let auth;
+  try {
+    auth = await authenticateGatewayRequest(request, rawBody, action.type, n8nAction);
+  } catch (error) {
+    if (error instanceof GatewayStoreUnavailableError) {
+      const result = withHeaders({ status: 503, body: { error: error.message, live_writes: false } }, correlationId);
+      await logResult(action.type, correlationId, result);
+      return result;
+    }
+    throw error;
+  }
   if (!auth.ok) {
     const result = withHeaders({ status: auth.status, body: { error: auth.error } }, correlationId);
     await logResult(action.type, correlationId, result);
@@ -218,16 +248,39 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
   const url = new URL(request.url);
   const isWrite = WRITE_ACTIONS.has(action.type);
   const idempotencyKey = isWrite ? readIdempotencyKey(request, payload) : "";
+  let claimed = false;
   if (isWrite && !idempotencyKey) {
     const result = withHeaders({ status: 400, body: { error: "Idempotency-Key is required." } }, correlationId);
     await logResult(action.type, correlationId, result, auth.credential.id);
     return result;
   }
   if (isWrite) {
-    const replay = await loadIdempotentResult(`${action.type}:${idempotencyKey}`);
-    if (replay) {
-      return withHeaders({ status: replay.status, body: { ...replay.body, replayed: true } }, correlationId);
+    let claim;
+    try {
+      claim = await claimIdempotency(action.type, idempotencyKey);
+    } catch (error) {
+      if (error instanceof GatewayStoreUnavailableError) {
+        const result = withHeaders({ status: 503, body: { error: error.message, live_writes: false } }, correlationId);
+        await logResult(action.type, correlationId, result, auth.credential.id);
+        return result;
+      }
+      throw error;
     }
+    if (claim.state === "replay") {
+      return withHeaders(
+        { status: claim.result.status, body: { ...claim.result.body, replayed: true } },
+        correlationId,
+      );
+    }
+    if (claim.state === "pending") {
+      const result = withHeaders(
+        { status: 409, body: { error: "An identical request is already being processed." } },
+        correlationId,
+      );
+      await logResult(action.type, correlationId, result, auth.credential.id);
+      return result;
+    }
+    claimed = true;
   }
 
   let result: GatewayResult;
@@ -283,11 +336,22 @@ export async function handleGatewayRequest(request: Request, action: GatewayActi
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : "Gateway request failed.";
-    result = { status: message.includes("disabled") ? 403 : 500, body: { error: message } };
+    const status =
+      error instanceof GatewayStoreUnavailableError ? 503 : message.includes("disabled") ? 403 : 500;
+    result = { status, body: { error: message } };
   }
 
-  if (isWrite && result.status < 400) {
-    await storeIdempotentResult(`${action.type}:${idempotencyKey}`, { status: result.status, body: result.body });
+  if (isWrite && claimed) {
+    try {
+      await completeIdempotency(action.type, idempotencyKey, { status: result.status, body: result.body });
+    } catch (error) {
+      if (error instanceof GatewayStoreUnavailableError) {
+        const storeError = withHeaders({ status: 503, body: { error: error.message, live_writes: false } }, correlationId);
+        await logResult(action.type, correlationId, storeError, auth.credential.id);
+        return storeError;
+      }
+      throw error;
+    }
   }
   await logResult(action.type, correlationId, result, auth.credential.id);
   return withHeaders(result, correlationId);

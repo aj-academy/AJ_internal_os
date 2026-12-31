@@ -89,15 +89,33 @@ export async function createLead(body: Record<string, unknown>, correlationId: s
     });
   }
 
-  const lead = await adapter.createLead({
-    lead_name: leadName,
-    phone,
-    email,
-    source,
-    status: "New",
-    assigned_to: assignedTo,
-    notes,
-  });
+  let lead;
+  try {
+    lead = await adapter.createLead({
+      lead_name: leadName,
+      phone,
+      email,
+      source,
+      status: "New",
+      assigned_to: assignedTo,
+      notes,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "duplicate") {
+      const raced = await adapter.findDuplicateLead(phone, email);
+      if (raced) {
+        return ok({
+          correlation_id: correlationId,
+          result: "duplicate_skipped",
+          client_id: raced.lead.id,
+          matched_on: raced.matchedOn,
+          lead: raced.lead,
+          ...meta(adapter),
+        });
+      }
+    }
+    throw error;
+  }
 
   return ok(
     {

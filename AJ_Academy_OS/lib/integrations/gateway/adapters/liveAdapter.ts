@@ -12,6 +12,7 @@ import {
 } from "./liveDb";
 
 const WRITE_BLOCKED = "Live CRM writes are disabled.";
+const PAGE_SIZE = 1000;
 
 function requireWrites(liveWrites: boolean) {
   if (!liveWrites) {
@@ -19,16 +20,32 @@ function requireWrites(liveWrites: boolean) {
   }
 }
 
+async function fetchAllRows<T>(
+  loadPage: (from: number, to: number) => Promise<T[]>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  let from = 0;
+  while (true) {
+    const page = await loadPage(from, from + PAGE_SIZE - 1);
+    rows.push(...page);
+    if (page.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+  return rows;
+}
+
 export function createSupabaseLiveDb(): LiveCrmDb {
   const admin = createAdminClient();
   return {
     async listLeads() {
-      const { data, error } = await admin
-        .from("clients")
-        .select("id,lead_name,name,phone,whatsapp,email,source,status,assigned_to,requirement,created_at,updated_at")
-        .limit(500);
-      if (error) throw new Error(error.message);
-      return (data ?? []) as LiveLeadRow[];
+      return fetchAllRows(async (from, to) => {
+        const { data, error } = await admin
+          .from("clients")
+          .select("id,lead_name,name,phone,whatsapp,email,source,status,assigned_to,requirement,created_at,updated_at")
+          .range(from, to);
+        if (error) throw new Error(error.message);
+        return (data ?? []) as LiveLeadRow[];
+      });
     },
     async getLead(id) {
       const { data, error } = await admin
@@ -39,25 +56,91 @@ export function createSupabaseLiveDb(): LiveCrmDb {
       if (error) throw new Error(error.message);
       return (data as LiveLeadRow | null) ?? null;
     },
+    async findDuplicateLead(phone, email) {
+      const { data, error } = await admin.rpc("aj_integration_find_duplicate_lead", {
+        p_phone: phone,
+        p_email: email,
+      });
+      if (!error && Array.isArray(data) && data[0]?.id) {
+        return { id: String(data[0].id), matchedOn: data[0].matched_on === "email" ? "email" : "phone" };
+      }
+      const phoneKey = normalizePhone(phone);
+      const emailKey = normalizeEmail(email);
+      const rows = await this.listLeads();
+      for (const row of rows) {
+        if (phoneKey && (normalizePhone(row.phone) === phoneKey || normalizePhone(row.whatsapp) === phoneKey)) {
+          return { id: row.id, matchedOn: "phone" };
+        }
+        if (emailKey && normalizeEmail(row.email) === emailKey) {
+          return { id: row.id, matchedOn: "email" };
+        }
+      }
+      return null;
+    },
     async insertLead(row) {
       const { data, error } = await admin.from("clients").insert(row).select("*").single();
       if (error) throw new Error(error.message);
       return data as LiveLeadRow;
+    },
+    async claimLeadKeys(clientId, phone, email) {
+      const { data, error } = await admin.rpc("aj_integration_claim_lead_keys", {
+        p_client_id: clientId,
+        p_phone: phone,
+        p_email: email,
+      });
+      if (error) throw new Error(error.message);
+      return (data as { ok?: boolean } | null)?.ok !== false;
+    },
+    async createLeadTxn(input) {
+      const { data, error } = await admin.rpc("aj_integration_create_lead_txn", {
+        p_lead_name: input.leadName,
+        p_phone: input.phone,
+        p_email: input.email,
+        p_source: input.source,
+        p_status: input.status,
+        p_assigned_to: input.assignedTo,
+        p_notes: input.notes,
+      });
+      if (error) throw new Error(error.message);
+      const payload = (data ?? {}) as {
+        ok?: boolean;
+        duplicate?: boolean;
+        id?: string | null;
+        matched_on?: string;
+        lead?: LiveLeadRow;
+      };
+      if (payload.duplicate || payload.ok === false) {
+        return {
+          ok: false,
+          duplicate: true,
+          id: payload.id ? String(payload.id) : null,
+          matchedOn: payload.matched_on === "email" ? "email" : "phone",
+        };
+      }
+      if (!payload.lead?.id) throw new Error("Lead create transaction did not return a row.");
+      return { ok: true, lead: payload.lead };
     },
     async updateLead(id, patch) {
       const { data, error } = await admin.from("clients").update(patch).eq("id", id).select("*").maybeSingle();
       if (error) throw new Error(error.message);
       return (data as LiveLeadRow | null) ?? null;
     },
-    async insertFollowup(row) {
-      const { data, error } = await admin.from("lead_followups").insert(row).select("*").single();
+    async createFollowupTxn(input) {
+      const { data, error } = await admin.rpc("aj_integration_create_followup_txn", {
+        p_lead_id: input.leadId,
+        p_follow_up_date: input.followUpDate,
+        p_follow_up_type: input.followUpType,
+        p_notes: input.notes,
+      });
       if (error) throw new Error(error.message);
-      return data as Record<string, unknown>;
+      return (data ?? {}) as Record<string, unknown>;
     },
     async listFollowups(leadId) {
-      const { data, error } = await admin.from("lead_followups").select("*").eq("client_id", leadId);
-      if (error) throw new Error(error.message);
-      return (data ?? []) as Record<string, unknown>[];
+      return fetchAllRows(async (from, to) => {
+        const { data, error } = await admin.from("lead_followups").select("*").eq("client_id", leadId).range(from, to);
+        if (error) throw new Error(error.message);
+        return (data ?? []) as Record<string, unknown>[];
+      });
     },
     async insertTask(row) {
       const { data, error } = await admin.from("tasks").insert(row).select("*").single();
@@ -70,9 +153,11 @@ export function createSupabaseLiveDb(): LiveCrmDb {
       return (data as Record<string, unknown> | null) ?? null;
     },
     async listTasks() {
-      const { data, error } = await admin.from("tasks").select("*").limit(500);
-      if (error) throw new Error(error.message);
-      return (data ?? []) as Record<string, unknown>[];
+      return fetchAllRows(async (from, to) => {
+        const { data, error } = await admin.from("tasks").select("*").range(from, to);
+        if (error) throw new Error(error.message);
+        return (data ?? []) as Record<string, unknown>[];
+      });
     },
     async updateTask(id, patch) {
       const { data, error } = await admin.from("tasks").update(patch).eq("id", id).select("*").maybeSingle();
@@ -85,11 +170,35 @@ export function createSupabaseLiveDb(): LiveCrmDb {
       return data as Record<string, unknown>;
     },
     async listActivities(leadId) {
-      let query = admin.from("lead_activities").select("*").limit(500);
-      if (leadId) query = query.eq("client_id", leadId);
-      const { data, error } = await query;
-      if (error) throw new Error(error.message);
-      return (data ?? []) as Record<string, unknown>[];
+      return fetchAllRows(async (from, to) => {
+        let query = admin.from("lead_activities").select("*").range(from, to);
+        if (leadId) query = query.eq("client_id", leadId);
+        const { data, error } = await query;
+        if (error) throw new Error(error.message);
+        return (data ?? []) as Record<string, unknown>[];
+      });
+    },
+    async dailyReport(date) {
+      const { data, error } = await admin.rpc("aj_integration_daily_report", { p_date: date });
+      if (!error && data && typeof data === "object") return data as Record<string, unknown>;
+      const leads = await this.listLeads();
+      const tasks = await this.listTasks();
+      const activities = await this.listActivities();
+      const followups = (
+        await Promise.all(leads.map((lead) => this.listFollowups(lead.id)))
+      ).flat();
+      return {
+        date,
+        brand: "aj",
+        mocked: false,
+        leads_total: leads.length,
+        leads_created_on_date: leads.filter((row) => String(row.created_at || "").startsWith(date)).length,
+        followups_due: followups.filter(
+          (row) => String(row.follow_up_date || "").slice(0, 10) === date && String(row.status || "") === "Pending",
+        ).length,
+        tasks_open: tasks.filter((row) => String(row.status || "") !== "Completed").length,
+        activities_on_date: activities.filter((row) => String(row.created_at || "").startsWith(date)).length,
+      };
     },
     async getPerson(id) {
       const { data, error } = await admin.from("profiles").select("id,role,status").eq("id", id).maybeSingle();
@@ -123,33 +232,27 @@ export function createLiveAdapter(db: LiveCrmDb = createSupabaseLiveDb()): CrmAd
       return row ? mapLiveLead(row) : null;
     },
     async findDuplicateLead(phone, email) {
-      const phoneKey = normalizePhone(phone);
-      const emailKey = normalizeEmail(email);
-      const rows = await db.listLeads();
-      for (const row of rows) {
-        const lead = mapLiveLead(row);
-        if (phoneKey && (normalizePhone(row.phone) === phoneKey || normalizePhone(row.whatsapp) === phoneKey)) {
-          return { lead, matchedOn: "phone" };
-        }
-        if (emailKey && normalizeEmail(row.email) === emailKey) {
-          return { lead, matchedOn: "email" };
-        }
-      }
-      return null;
+      const match = await db.findDuplicateLead(phone, email);
+      if (!match) return null;
+      const row = await db.getLead(match.id);
+      if (!row) return null;
+      return { lead: mapLiveLead(row), matchedOn: match.matchedOn };
     },
     async createLead(input) {
       requireWrites(liveWrites);
-      const inserted = await db.insertLead({
-        name: input.lead_name,
-        lead_name: input.lead_name,
-        phone: input.phone || null,
-        email: input.email || null,
+      const created = await db.createLeadTxn({
+        leadName: input.lead_name,
+        phone: input.phone,
+        email: input.email,
         source: input.source,
         status: input.status,
-        assigned_to: input.assigned_to,
-        requirement: input.notes || null,
+        assignedTo: input.assigned_to,
+        notes: input.notes,
       });
-      return mapLiveLead(inserted);
+      if (!created.ok) {
+        throw new Error("duplicate");
+      }
+      return mapLiveLead(created.lead);
     },
     async updateLead(id, patch) {
       requireWrites(liveWrites);
@@ -163,21 +266,11 @@ export function createLiveAdapter(db: LiveCrmDb = createSupabaseLiveDb()): CrmAd
     },
     async createFollowup(input) {
       requireWrites(liveWrites);
-      const inserted = await db.insertFollowup({
-        client_id: input.lead_id,
-        follow_up_date: input.follow_up_date,
-        follow_up_type: input.follow_up_type,
-        status: "Pending",
-        notes: input.notes || null,
-      });
-      await db.updateLead(input.lead_id, {
-        follow_up_date: input.follow_up_date,
-        follow_up_type: input.follow_up_type,
-      });
-      await db.insertActivity({
-        client_id: input.lead_id,
-        activity_type: "Follow-up Added",
-        notes: input.notes || `Scheduled ${input.follow_up_date} · ${input.follow_up_type}`,
+      const inserted = await db.createFollowupTxn({
+        leadId: input.lead_id,
+        followUpDate: input.follow_up_date,
+        followUpType: input.follow_up_type,
+        notes: input.notes,
       });
       return mapLiveFollowup(inserted);
     },
@@ -224,21 +317,7 @@ export function createLiveAdapter(db: LiveCrmDb = createSupabaseLiveDb()): CrmAd
       return (await db.listActivities(leadId)).map(mapLiveActivity);
     },
     async dailyReport(date) {
-      const leads = (await db.listLeads()).map(mapLiveLead);
-      const tasks = (await db.listTasks()).map(mapLiveTask);
-      const activities = (await db.listActivities()).map(mapLiveActivity);
-      const followupLists = await Promise.all(leads.map((lead) => db.listFollowups(lead.id)));
-      const followups = followupLists.flat().map(mapLiveFollowup);
-      return {
-        date,
-        brand: "aj",
-        mocked: false,
-        leads_total: leads.length,
-        leads_created_on_date: leads.filter((row) => row.created_at.startsWith(date)).length,
-        followups_due: followups.filter((row) => row.follow_up_date === date && row.status === "Pending").length,
-        tasks_open: tasks.filter((row) => row.status !== "Completed").length,
-        activities_on_date: activities.filter((row) => row.created_at.startsWith(date)).length,
-      };
+      return db.dailyReport(date);
     },
     async getPerson(id) {
       return db.getPerson(id);

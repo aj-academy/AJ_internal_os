@@ -530,10 +530,11 @@ Run **`aj_integrations_schema.sql`** after `schema.sql`. Confirm a recoverable b
 
 The `/api/v1/integrations` machine APIs stay disabled unless `AJ_INTEGRATION_GATEWAY_ENABLED=true`. Mock mode remains the default. Live CRM writes stay off unless `AJ_INTEGRATION_LIVE_WRITES=true`.
 
-Persistence tables for hashed credentials, idempotency, nonces, distributed rate limits, and gateway logs are in **`aj_integration_gateway_schema.sql`**. Do not apply that file to the live AJ project until a recoverable backup exists and the migration is approved.
+Persistence tables and atomic gateway functions are in **`aj_integration_gateway_schema.sql`**. Apply the three GURU migrations only in the order in `AJ_Academy_OS/docs/GURU_RELEASE_SEQUENCE.md`, and only after a recoverable backup exists.
 
 - Docs: `AJ_Academy_OS/docs/GURU_CRM_INTEGRATION_GATEWAY.md`
+- Release sequence: `AJ_Academy_OS/docs/GURU_RELEASE_SEQUENCE.md`
 - BB developer contract: `AJ_Academy_OS/docs/BB_CRM_INTEGRATION_API_CONTRACT.md`
-- Keep gateway secrets server-only
+- Keep gateway secrets server-only. Live mode fails closed without persistent security storage.
 
 If a leftover **`BB-internal-OS`** folder remains, close Cursor and any `npm run dev`, then delete that folder in File Explorer (it is an old duplicate).

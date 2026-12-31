@@ -2,7 +2,7 @@ import { getGatewayConfig, isGatewayAuthConfigured, GATEWAY_MAX_SKEW_SECONDS } f
 import { findCredentialByToken, findHmacCredential, type MachineCredential } from "./credentials";
 import { verifyGatewaySignature } from "./hmac";
 import { rememberNonce } from "./persistRemote";
-import { hasScope, requiredScopeForAction, type GatewayScope } from "./scopes";
+import { hasScope, requiredScopeForAction, requiredScopeForN8nAction, type GatewayScope } from "./scopes";
 
 export type GatewayAuthResult =
   | { ok: true; mode: "hmac" | "token"; credential: MachineCredential }
@@ -18,6 +18,7 @@ export async function authenticateGatewayRequest(
   request: Request,
   rawBody: string,
   action: string,
+  n8nAction?: string,
 ): Promise<GatewayAuthResult> {
   const config = getGatewayConfig();
   if (!isGatewayAuthConfigured(config)) {
@@ -72,6 +73,12 @@ export async function authenticateGatewayRequest(
   const required = requiredScopeForAction(action);
   if (!hasScope(credential.scopes, required as GatewayScope | null)) {
     return { ok: false, status: 403, error: "Integration credential is missing the required scope." };
+  }
+  if (action === "n8n.callback") {
+    const inner = requiredScopeForN8nAction(n8nAction || "");
+    if (inner && !hasScope(credential.scopes, inner)) {
+      return { ok: false, status: 403, error: "Integration credential is missing the required n8n action scope." };
+    }
   }
 
   return { ok: true, mode, credential };

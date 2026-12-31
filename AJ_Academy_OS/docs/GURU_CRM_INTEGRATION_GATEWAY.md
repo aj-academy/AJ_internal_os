@@ -54,7 +54,9 @@ Scopes: `leads.read`, `leads.write`, `followups.write`, `tasks.read`, `tasks.wri
 
 ## Persistence
 
-When `AJ_Academy_SB/aj_integration_gateway_schema.sql` has been applied and `AJ_INTEGRATION_PERSIST=supabase`, idempotency keys, nonces, rate-limit buckets, and execution logs are stored in AJ tables. Until then the gateway uses process memory. Admin **Integrations** shows gateway status and logs from `/api/admin/integrations/gateway`.
+Mock mode keeps idempotency, nonces, rate limits, and logs in process memory, isolated from live state. Live mode requires `AJ_INTEGRATION_PERSIST=supabase` and the gateway SQL functions; if that storage is unavailable, live requests fail closed with 503. Duplicate lookup and daily reports are not capped at 500 rows. Follow-up create is transactional. n8n callbacks need both `n8n.callback` and the inner action scope.
+
+Admin **Integrations** shows gateway status and logs from `/api/admin/integrations/gateway`. Apply SQL only via [GURU_RELEASE_SEQUENCE.md](./GURU_RELEASE_SEQUENCE.md).
 
 ## Endpoints
 
@@ -68,7 +70,7 @@ n8n callback allow-list: `lead.intake`, `lead.add_activity`, `lead.create_follow
 npm run test:gateway
 ```
 
-Includes mock integration tests, security tests, live-adapter tests against a fake CRM database, and a synthetic n8n website-intake contract. No production rows are modified.
+Includes mock regression tests, security tests, concurrency tests, live-adapter tests against a fake CRM database, and an HTTP synthetic n8n website-intake contract. No production rows are modified.
 
 ## BB contract
 
