@@ -64,6 +64,16 @@ CRM switcher:
 
 These values only tell the header switcher where to send the browser. They do not share sessions, cookies, or tokens between CRMs. After changing them, redeploy so the public Next.js build picks up the new values.
 
+CRM Integration API Gateway (leave unset until a later approved phase):
+
+| Name | Notes |
+|------|--------|
+| `AJ_INTEGRATION_GATEWAY_ENABLED` | Must stay unset or `false`. Machine APIs return 503 when disabled. |
+| `AJ_INTEGRATION_HMAC_SECRET` | Server-only HMAC key. Never `NEXT_PUBLIC_*`. |
+| `AJ_INTEGRATION_API_TOKEN` | Server-only bearer token. Never `NEXT_PUBLIC_*`. |
+
+See `docs/GURU_CRM_INTEGRATION_GATEWAY.md`. Do not enable these on production while the GURU backup blocker remains.
+
 ## Supabase
 
 **Authentication** → **URL configuration**:

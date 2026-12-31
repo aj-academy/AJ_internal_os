@@ -8,6 +8,8 @@ Do not apply SQL, merge to `main`, or deploy until the remaining blockers in the
 
 All providers must stay disabled. Do not send messages or trigger external automation.
 
+Phase 2 CRM Integration API Gateway work lives on `feat/crm-integration-api-gateway`. It does not unblock this production release. Gateway access stays disabled, and no production SQL is required for the mock phase.
+
 ## Preconditions
 
 1. Feature branch contains latest `main`, including the CRM switcher and grouped sidebar.

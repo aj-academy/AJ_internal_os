@@ -230,6 +230,13 @@ GURU AI integration settings (AJ-only, additive)
   Setup: AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md
   Verification: AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md
 
+CRM Integration API Gateway (Phase 2, AJ-only)
+  No SQL in this phase. Mocked /api/v1/integrations endpoints stay disabled unless
+  AJ_INTEGRATION_GATEWAY_ENABLED=true. Live CRM writes remain off.
+  Docs: AJ_Academy_OS/docs/GURU_CRM_INTEGRATION_GATEWAY.md
+  Do not apply production SQL or enable the gateway until a recoverable backup exists
+  and a later phase is approved.
+
 Admin / Super Admin sidebar
   No SQL. Grouped searchable navigation lives in AJ_Academy_OS/app/admin/layout.tsx.
   Existing page labels and nested submenus are unchanged.
