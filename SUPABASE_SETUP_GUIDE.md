@@ -501,4 +501,27 @@ Legacy URL `/admin/client-lead-master` redirects to `/admin/student-master`. Tab
 
 10f4) portal_expense_claims_rls.sql (reimbursement for employee / mentor / freelancer — after finance_schema.sql)
 
+### GURU AI Knowledge Base (admin, AJ-only)
+
+Run **`aj_guru_knowledge_schema.sql`** on a **test** Supabase project after `schema.sql`. Do not apply it to production until this feature is signed off.
+
+- Creates `aj_guru_knowledge_entries` (`brand` locked to `aj`) and the published-only view `aj_guru_knowledge_published`
+- RLS + grants: **active** `admin` / `super_admin` only
+- Revision column for stale-edit protection
+- App: Admin sidebar **GURU AI – Knowledge Base** → `/admin/guru`
+- Future AI retrieval must read `aj_guru_knowledge_published` only (published rows). This phase does not connect an AI model and does not query BB data
+- Local setup: `AJ_Academy_OS/docs/GURU_KNOWLEDGE_BASE.md`
+- Test verification: `AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md`
+
+### GURU AI integration settings (admin, AJ-only)
+
+Run **`aj_integrations_schema.sql`** on a **test** Supabase project after `schema.sql`. Do not apply it to production until this feature is signed off.
+
+- Creates `aj_integrations` and `aj_integration_runs` with RLS for **active** `admin` / `super_admin`
+- Seeds n8n, Meta Lead Ads, WhatsApp, Email, Website leads, and AI providers as disabled, test mode on, not connected
+- Stores no API keys
+- App: Admin sidebar **Integrations** → `/admin/integrations`
+- Local setup: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md`
+- Test verification: `AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md` (confirm a separate test project before applying SQL)
+
 If a leftover **`BB-internal-OS`** folder remains, close Cursor and any `npm run dev`, then delete that folder in File Explorer (it is an old duplicate).
