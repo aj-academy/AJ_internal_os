@@ -89,6 +89,7 @@ const adminSidebarItems = [
     href: "/admin/policies",
     children: [
       { label: "Company Policies", href: "/admin/policies" },
+      { label: "GURU AI – Knowledge Base", href: "/admin/guru" },
       { label: "Portfolio", href: "/admin/portfolio" },
     ],
   },
@@ -98,6 +99,7 @@ const adminSidebarItems = [
     href: "/admin/employee-master",
     children: [
       { label: "User Master", href: "/admin/employee-master" },
+      { label: "Integrations", href: "/admin/integrations" },
       { label: "Settings", href: "/admin/settings" },
       { label: "Notification Diagnostics", href: "/admin/notification-diagnostics" },
     ],

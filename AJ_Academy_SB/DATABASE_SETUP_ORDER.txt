@@ -215,6 +215,32 @@ STUDENT IMPORT (portal profiles — not CRM Student Master)
        POST /api/lms/tests/import-parse (multipart file or JSON { gforms_url })
   Audit: LMS_MODULE_AUDIT.md at repo root.
 
+GURU AI Knowledge Base (AJ-only, additive)
+  aj_guru_knowledge_schema.sql — aj_guru_knowledge_entries + published retrieval view + RLS for active admin/super_admin.
+  Run after schema.sql. Confirm a recoverable backup before applying to the live AJ project.
+  App: Admin → Company Resources → GURU AI – Knowledge Base (`/admin/guru`)
+  Setup: AJ_Academy_OS/docs/GURU_KNOWLEDGE_BASE.md
+  Future AI retrieval must read public.aj_guru_knowledge_published only. No BB tables.
+
+GURU AI integration settings (AJ-only, additive)
+  aj_integrations_schema.sql — aj_integrations + aj_integration_runs + RLS. No secrets stored.
+  Providers seed disabled, test mode on, not connected. Re-running preserves existing provider flags and connection history.
+  Run after schema.sql. Confirm a recoverable backup before applying to the live AJ project.
+  App: Admin → Administration → Integrations (`/admin/integrations`)
+  Setup: AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md
+  Verification: AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md
+
+CRM Integration API Gateway (Phase 2–3, AJ-only)
+  Mock mode needs no SQL. Persistence tables are in aj_integration_gateway_schema.sql
+  and must not be applied to production until a recoverable backup exists.
+  Gateway stays disabled unless AJ_INTEGRATION_GATEWAY_ENABLED=true.
+  Live CRM writes stay off unless AJ_INTEGRATION_LIVE_WRITES=true.
+  Live mode fails closed unless AJ_INTEGRATION_PERSIST=supabase and gateway tables exist.
+  Privileged gateway SQL functions are executable only by service_role.
+  Release order: AJ_Academy_OS/docs/GURU_RELEASE_SEQUENCE.md
+  Docs: AJ_Academy_OS/docs/GURU_CRM_INTEGRATION_GATEWAY.md
+  BB contract: AJ_Academy_OS/docs/BB_CRM_INTEGRATION_API_CONTRACT.md
+
 Admin / Super Admin sidebar
   No SQL. Grouped searchable navigation lives in AJ_Academy_OS/app/admin/layout.tsx.
   Existing page labels and nested submenus are unchanged.
