@@ -6,8 +6,8 @@ import { completeGuruPrompt, getGuruProviderStatus } from "@/lib/guru/command-ce
 import { getCachedN8nRuntimeConfig } from "@/lib/integrations/runtimeSecrets";
 import { detectIntent, intentFromPreview, validateActionFields } from "@/lib/guru/command-centre/intent";
 import { canApproveConsequentialActions, canUseCapability, isAdminRole } from "@/lib/guru/command-centre/permissions";
-import { getCapability, suggestedCommands } from "@/lib/guru/command-centre/registry";
-import { buildMockReply, buildProviderPrompt } from "@/lib/guru/command-centre/simulate";
+import { capabilityCommands, getCapability, isConversationalCommand, suggestedCommands } from "@/lib/guru/command-centre/registry";
+import { buildConversationalMockReply, buildMockReply, buildProviderPrompt, conversationDigest } from "@/lib/guru/command-centre/simulate";
 import { getCommandCentreStore } from "@/lib/guru/command-centre/store";
 import { executeRegisteredN8nWorkflow } from "@/lib/integrations/n8nOutbound";
 import type { GuruCrmActor } from "@/lib/guru/command-centre/actor";
@@ -117,10 +117,13 @@ export async function submitCommand(input: {
   brand?: unknown;
   actorId: string | null;
   actorRole?: string;
+  attachmentSummary?: unknown;
 }): Promise<{ ok: true; turn: CommandCentreTurn } | { ok: false; status: number; error: string }> {
   const command = trimString(input.command, GURU_COMMAND_MAX);
-  if (!command) return { ok: false, status: 400, error: "Enter a command." };
-  if (isBirthmarkBrahmaRequest({ command, brand: input.brand })) {
+  const attachmentSummary = trimString(input.attachmentSummary, 4000);
+  if (!command && !attachmentSummary) return { ok: false, status: 400, error: "Enter a command." };
+  const spoken = command || "Please review the attached file. Do not import or change CRM records from it.";
+  if (isBirthmarkBrahmaRequest({ command: spoken, brand: input.brand })) {
     return { ok: false, status: 403, error: bbUnavailableMessage() };
   }
 
@@ -136,26 +139,51 @@ export async function submitCommand(input: {
       return { ok: false, status: 403, error: "You can only continue your own conversations." };
     }
   } else {
-    session = await store.createSession({ title: sessionTitle(command), createdBy: input.actorId });
+    session = await store.createSession({ title: sessionTitle(spoken), createdBy: input.actorId });
   }
 
   const pending = await pendingIntentForSession(session.id);
-  const intent = await detectIntent(command, role, { actor, pending });
-  if (intent.company === "bb") {
+  const conversational = !pending && isConversationalCommand(spoken);
+  const history = conversationDigest(await store.listMessages(session.id));
+  const intent = conversational ? null : await detectIntent(spoken, role, { actor, pending });
+  if (intent?.company === "bb") {
     return { ok: false, status: 403, error: bbUnavailableMessage() };
   }
-  const capability = getCapability(intent.action) ?? getCapability("crm_lead_analysis")!;
-  if (!canUseCapability(role, capability.id)) {
+  const capability = conversational
+    ? getCapability("crm_lead_analysis")!
+    : (getCapability(intent?.action ?? "") ?? getCapability("crm_lead_analysis")!);
+  if (!conversational && !canUseCapability(role, capability.id)) {
     return { ok: false, status: 403, error: "This role cannot run that workflow." };
   }
-  const knowledge = await readPublishedKnowledge(capability.knowledgeCategories);
-  const snapshot = await readCrmSnapshot(actor);
-  const mock = buildMockReply(command, capability, knowledge, snapshot);
-  const completion = await completeGuruPrompt(
-    buildProviderPrompt(command, capability, knowledge, snapshot),
-    intent.clarification ? `Mock result. ${intent.clarification}` : mock.reply,
+  const knowledge = await readPublishedKnowledge(
+    conversational ? ["company_profile", "courses_and_services", "business_rules"] : capability.knowledgeCategories,
   );
-  const reply = intent.clarification
+  const snapshot = await readCrmSnapshot(actor);
+  const mock = conversational
+    ? buildConversationalMockReply(spoken, knowledge)
+    : buildMockReply(spoken, capability, knowledge, snapshot);
+  const prompt = [
+    conversational
+      ? [
+          "You are GURU, the AJ Academy business assistant.",
+          history ? `Recent conversation:\n${history}` : "",
+          `User: ${spoken}`,
+          "Published AJ knowledge:",
+          knowledge.map((row) => `- ${row.title}: ${row.content.slice(0, 180)}`).join("\n") || "None published.",
+          "Answer naturally. Ask a clarification question when required information is missing. Do not create CRM writes or send messages.",
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : buildProviderPrompt(spoken, capability, knowledge, snapshot, history),
+    attachmentSummary ? `Attached file analysis. Do not import or modify CRM records from this file.\n${attachmentSummary}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  const completion = await completeGuruPrompt(
+    prompt,
+    intent?.clarification ? `Mock result. ${intent.clarification}` : mock.reply,
+  );
+  const reply = intent?.clarification
     ? completion.mocked
       ? `Mock result. ${intent.clarification}`
       : intent.clarification
@@ -163,11 +191,18 @@ export async function submitCommand(input: {
       ? `Mock result. ${completion.text}`
       : completion.text;
 
+  const attachmentNames = attachmentSummary
+    ? attachmentSummary
+        .split("\n")
+        .map((line) => line.split(" (")[0]?.trim())
+        .filter(Boolean)
+        .join(", ")
+    : "";
   await store.addMessage({
     sessionId: session.id,
     role: "user",
-    content: command,
-    capability: capability.id,
+    content: attachmentNames ? `${spoken}\n\nAttached: ${attachmentNames}` : spoken,
+    capability: conversational ? null : capability.id,
     mocked: false,
     provider: null,
   });
@@ -175,10 +210,17 @@ export async function submitCommand(input: {
     sessionId: session.id,
     role: "assistant",
     content: reply,
-    capability: capability.id,
+    capability: conversational ? null : capability.id,
     mocked: completion.mocked,
     provider: completion.provider,
   });
+
+  if (conversational) {
+    await store.touchSession(session.id, sessionTitle(spoken));
+    const conversationalTurn = await loadCommandCentreSession(session.id, actor);
+    if (!conversationalTurn) return { ok: false, status: 500, error: "Command session could not be reloaded." };
+    return { ok: true, turn: { ...conversationalTurn, mocked: completion.mocked } };
+  }
 
   const action = await store.createAction({
     sessionId: session.id,
@@ -187,7 +229,7 @@ export async function submitCommand(input: {
     title: capability.label,
     preview: {
       ...mock.preview,
-      command,
+      command: spoken,
       knowledge_source: publishedKnowledgeSource(),
       knowledge_titles: knowledge.map((row) => row.title),
       crm_apis: capability.crmApis,
@@ -221,7 +263,7 @@ export async function submitCommand(input: {
     });
   }
 
-  await store.touchSession(session.id, sessionTitle(command));
+  await store.touchSession(session.id, sessionTitle(spoken));
   const turn = await loadCommandCentreSession(session.id, actor);
   if (!turn) return { ok: false, status: 500, error: "Command session could not be reloaded." };
   return { ok: true, turn: { ...turn, mocked: completion.mocked } };
@@ -320,6 +362,6 @@ export function commandCentreBootstrap() {
       })),
     },
     suggested_commands: suggestedCommands(),
-    capabilities: suggestedCommands(),
+    capabilities: capabilityCommands(),
   };
 }

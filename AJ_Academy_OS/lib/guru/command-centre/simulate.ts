@@ -104,18 +104,38 @@ export function buildMockReply(
   };
 }
 
+export function buildConversationalMockReply(command: string, knowledge: GuruPublishedKnowledge[]): { reply: string; preview: Record<string, unknown> } {
+  const knowledgeText = knowledgeDigest(knowledge);
+  return {
+    reply: `Mock result. I can answer AJ Academy questions, draft messages, and prepare approved business actions.\n\nYou asked: ${command}\n\nPublished knowledge used:\n${knowledgeText}\n\nNo CRM record was changed and no message was sent.`,
+    preview: { type: "conversation" },
+  };
+}
+
+export function conversationDigest(messages: Array<{ role: string; content: string }>): string {
+  if (!messages.length) return "";
+  return messages
+    .slice(-8)
+    .map((message) => `${message.role}: ${message.content.slice(0, 400)}`)
+    .join("\n");
+}
+
 export function buildProviderPrompt(
   command: string,
   capability: GuruCapabilityDefinition,
   knowledge: GuruPublishedKnowledge[],
   snapshot: GuruCrmSnapshot,
+  history = "",
 ): string {
   return [
     `Capability: ${capability.label}`,
+    history ? `Recent conversation:\n${history}` : "",
     `Command: ${command}`,
     crmDigest(snapshot),
     "Published AJ knowledge:",
     knowledgeDigest(knowledge),
-    "Return a concise operational answer. Do not claim that a message was sent or a CRM write occurred.",
-  ].join("\n");
+    "Return a concise operational answer. Ask a natural clarification question when required information is missing. Do not claim that a message was sent or a CRM write occurred.",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }

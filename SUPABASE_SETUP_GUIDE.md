@@ -527,7 +527,8 @@ Run **`aj_guru_command_centre_schema.sql`** after `aj_guru_knowledge_schema.sql`
 - Provider calls stay disabled until OpenAI/Grok credentials are configured and `GURU_LIVE_PROVIDER_CALLS=true`
 - Human approval is required before external communication, CRM writes, or n8n workflow execution; this phase records dry-runs only
 - App: Admin sidebar **Company Resources → GURU AI – Command Centre** → `/admin/guru/command-center`
-- Employees: **GURU AI** → `/employee/guru` for role-limited voice and typed commands
+- Employees: **GURU AI** → `/employee/guru` for role-limited chat, click-to-record voice, and attachments
+- The Command Centre is a conversational assistant. Ordinary questions do not create workflow actions. Attachments are analysed only and are not imported into CRM. No extra SQL is required for this interface.
 - Local setup: `AJ_Academy_OS/docs/GURU_COMMAND_CENTRE.md`
 - Release candidate: `AJ_Academy_OS/docs/GURU_COMMAND_CENTRE_RELEASE_CANDIDATE.md`
 
@@ -541,6 +542,7 @@ Run **`aj_integrations_schema.sql`** after `schema.sql`. Confirm a recoverable b
 - Then run **`aj_ai_provider_models_schema.sql`** to add the remaining AI provider rows and usage tracking. Existing saved Gemini, OpenAI, and Grok credentials are preserved
 - Super Admin saves credentials. APIs never return stored secrets
 - App: Admin sidebar **Administration → Integrations** → `/admin/integrations`
+- The Integrations page is a card dashboard. Connect or Manage opens a drawer. Advanced Settings and Activity History are separate sections. This UI change needs no extra SQL.
 - Local setup: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md`
 - Release checklist: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_RELEASE_CHECKLIST.md`
 - Test verification: `AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md`

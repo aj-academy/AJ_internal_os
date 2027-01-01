@@ -230,7 +230,8 @@ GURU AI Command Centre (AJ-only, additive)
   Then run aj_guru_command_release_fixes_schema.sql for persistent n8n workflow idempotency. service_role only. Does not alter clients or other business tables.
   Do not apply this SQL until production migration is explicitly approved.
   App: Admin → Company Resources → GURU AI – Command Centre (`/admin/guru/command-center`)
-  Employees: `/employee/guru` with role-limited voice commands.
+  Employees: `/employee/guru` with role-limited chat, click-to-record voice, and attachments.
+  The conversational Command Centre UI needs no extra SQL. Attachments are analysed in memory and are not imported into CRM.
   Setup: AJ_Academy_OS/docs/GURU_COMMAND_CENTRE.md
   Release candidate: AJ_Academy_OS/docs/GURU_COMMAND_CENTRE_RELEASE_CANDIDATE.md
   Provider calls stay disabled until credentials are configured. Live CRM writes and outbound messages stay off.
@@ -240,6 +241,7 @@ GURU AI integration settings (AJ-only, additive)
   Providers seed disabled, test mode on, not connected. Re-running preserves existing provider flags and connection history.
   Run after schema.sql. Confirm a recoverable backup before applying to the live AJ project.
   App: Admin → Administration → Integrations (`/admin/integrations`)
+  The page is a card dashboard with configuration drawers. This UI needs no extra SQL.
   Setup: AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md
   Verification: AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md
 

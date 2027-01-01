@@ -110,7 +110,7 @@ Do this only after explicit release approval.
    - incomplete lead commands cannot be approved until name and phone are supplied
    - Tamil, English, and Tanglish follow-ups keep the pending intent
    - employees see only their assigned CRM records and their own conversation history
-   - Hold to talk starts on press and stops on release, cancel, Escape, or leaving the page
+   - click the microphone to start, then Finish or Discard; the transcript is editable and is sent only after Send
    - microphone permission denial shows an error and does not keep the mic open
    - Play reply uses Tamil, Hindi, or English speech language from the reply text
 8. Re-check `select count(*) from public.clients;` and confirm it is unchanged.
