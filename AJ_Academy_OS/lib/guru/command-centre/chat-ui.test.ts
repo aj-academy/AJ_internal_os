@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { beforeEach, describe, test } from "node:test";
 import { summariseGuruAttachment } from "./attachments";
 import { validateGuruAttachment } from "./attachmentRules";
@@ -17,6 +20,12 @@ import { transcribeVoice } from "./voice";
 import { canApproveConsequentialActions, canUseCapability } from "./permissions";
 import { setIntegrationConfigMemoryForTests } from "../../integrations/configStore";
 import { resetIntegrationRuntimeSecretsForTests } from "../../integrations/runtimeSecrets";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+function read(relativePath: string) {
+  return readFileSync(join(root, relativePath), "utf8");
+}
 
 beforeEach(() => {
   delete process.env.GURU_LIVE_PROVIDER_CALLS;
@@ -134,5 +143,21 @@ describe("GURU conversational UI helpers", () => {
     assert.equal(canApproveConsequentialActions("employee"), false);
     assert.equal(canUseCapability("employee", "n8n_workflow_request"), false);
     assert.equal(canUseCapability("employee", "lead_create"), true);
+  });
+
+  test("composer keeps the message input on its own row from full-width voice controls", () => {
+    const workbench = read("components/guru/GuruCommandCentreWorkbench.tsx");
+    const voice = read("components/guru/GuruVoiceControls.tsx");
+    assert.doesNotMatch(voice, /className="contents"/);
+    assert.match(workbench, /data-guru-composer-row/);
+    assert.match(workbench, /flex-wrap/);
+    assert.match(workbench, /micButton/);
+    assert.match(workbench, /\{recordingPanel\}/);
+    assert.match(workbench, /\{status\}/);
+    assert.match(voice, /data-guru-recording-panel/);
+    assert.match(voice, /data-guru-voice-status/);
+    assert.match(voice, /Use labelled browser fallback \(device language\)/);
+    assert.match(workbench, /aria-label="Message input"/);
+    assert.match(workbench, /event.key === "Enter" && !event.shiftKey/);
   });
 });
