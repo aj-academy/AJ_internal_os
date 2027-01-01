@@ -233,7 +233,7 @@ export async function runBillableAiTest(input: {
       };
     }
     if (input.kind === "audio_transcription") {
-      if (!modelSupportsAudioInput(cached, verification) && verification?.accessible !== true) {
+      if (!modelSupportsAudioInput(cached, verification, model) && verification?.accessible !== true) {
         return {
           ok: false,
           live_execution: false,

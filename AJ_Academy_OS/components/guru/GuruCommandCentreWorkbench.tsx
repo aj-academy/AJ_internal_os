@@ -102,6 +102,8 @@ export function GuruCommandCentreWorkbench({
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [attachmentSummary, setAttachmentSummary] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [turnPhase, setTurnPhase] = useState<"idle" | "understanding" | "preparing">("idle");
+  const [transcriptNote, setTranscriptNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -174,8 +176,10 @@ export function GuruCommandCentreWorkbench({
     const text = nextCommand.trim();
     if ((!text && !attachmentSummary) || submitting) return;
     setSubmitting(true);
+    setTurnPhase("understanding");
     setError(null);
     setRetryCommand(text);
+    const phaseTimer = window.setTimeout(() => setTurnPhase("preparing"), 700);
     const res = await fetch(apiBase, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -186,19 +190,23 @@ export function GuruCommandCentreWorkbench({
       }),
     });
     const payload = (await res.json()) as BootstrapPayload;
+    window.clearTimeout(phaseTimer);
     if (!res.ok) {
       setError(payload.error ?? "Could not process the message.");
       setSubmitting(false);
+      setTurnPhase("idle");
       return;
     }
     setCommand("");
     setAttachments([]);
     setAttachmentSummary("");
     setRetryCommand(null);
+    setTranscriptNote(null);
     applyPayload(payload);
     await load(payload.turn?.session.id);
     if (payload.turn) setTurn(payload.turn);
     setSubmitting(false);
+    setTurnPhase("idle");
   }
 
   async function decide(decision: "approve" | "reject" | "cancel") {
@@ -477,8 +485,12 @@ export function GuruCommandCentreWorkbench({
             )}
             {submitting ? (
               <p className="flex items-center gap-2 text-sm text-[#6b6256]">
-                <Loader2 className="size-4 animate-spin" /> GURU is working on a reply…
+                <Loader2 className="size-4 animate-spin" />
+                {turnPhase === "preparing" ? "Preparing response…" : "Understanding…"}
               </p>
+            ) : null}
+            {pendingAction ? (
+              <p className="text-xs text-[#6b6256]">Execution status: waiting for approval. Live CRM writes stay off.</p>
             ) : null}
           </div>
 
@@ -511,6 +523,7 @@ export function GuruCommandCentreWorkbench({
               </div>
             ) : null}
             {uploading ? <p className="mb-2 text-xs text-[#6b6256]">Uploading and reading attachment…</p> : null}
+            {transcriptNote ? <p className="mb-2 text-xs text-[#6b6256]">{transcriptNote} You can edit the text before sending.</p> : null}
             <form
               className="flex items-end gap-2"
               onSubmit={(event) => {
@@ -557,8 +570,9 @@ export function GuruCommandCentreWorkbench({
               <GuruVoiceControls
                 apiBase={apiBase}
                 disabled={submitting}
-                onTranscript={(text) => {
+                onTranscript={(text, meta) => {
                   setCommand(text);
+                  setTranscriptNote(meta?.sourceLabel ?? (meta?.fallback ? "Browser fallback transcript" : "AI transcription"));
                   composerRef.current?.focus();
                 }}
               />
@@ -585,19 +599,17 @@ export function GuruCommandCentreWorkbench({
               <p>Default provider: {providers?.default_provider ?? "mock"}</p>
               <p>Configured AI providers: {providers?.configured_providers?.join(", ") || "none"}</p>
               <p>Provider calls: {providers?.live_calls_enabled ? "enabled" : "disabled"}</p>
+              <p>Live AI pilot: {providers?.live_ai_pilot_enabled ? "on" : "off"}</p>
               <p>Gateway: {gateway ? `${gateway.enabled ? "enabled" : "disabled"} · ${gateway.mode}` : "unavailable"}</p>
               <p>Live CRM writes: {gateway?.live_writes ? "on" : "off"}</p>
               <p>Outbound automation: {gateway?.outbound_automation ? "on" : "off"}</p>
-              <pre className="max-h-80 overflow-auto rounded-xl bg-[#faf3e3] p-3 text-xs">
-                {JSON.stringify(
-                  {
-                    actions: turn?.actions ?? [],
-                    executions: turn?.executions ?? [],
-                  },
-                  null,
-                  2,
-                )}
-              </pre>
+              <p>Pending actions: {(turn?.actions ?? []).filter((action) => action.status === "proposed").length}</p>
+              <p>Recorded executions: {(turn?.executions ?? []).length}</p>
+              {(turn?.actions ?? []).slice(0, 5).map((action) => (
+                <p key={action.id}>
+                  {action.title}: {action.status}
+                </p>
+              ))}
             </div>
           </aside>
         </div>

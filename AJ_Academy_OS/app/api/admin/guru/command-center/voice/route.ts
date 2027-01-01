@@ -25,6 +25,8 @@ export async function POST(request: Request) {
     mimeType: payload.mime_type,
     browserTranscript: payload.browser_transcript,
     languageHint: payload.language_hint,
+    allowBrowserFallback: payload.allow_browser_fallback,
+    userId: session.user.id,
   });
   return NextResponse.json(transcript);
 }

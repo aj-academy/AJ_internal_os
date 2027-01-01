@@ -114,6 +114,8 @@ export type GuruProviderStatus = {
   configured_providers: string[];
   default_provider: string;
   live_calls_enabled: boolean;
+  live_ai_pilot_enabled: boolean;
+  live_writes_enabled: boolean;
   active_provider: string;
 };
 
@@ -124,6 +126,9 @@ export type GuruIntentFields = {
   college_name?: string;
   lead?: string;
   task?: string;
+  course?: string;
+  amount?: string;
+  time?: string;
 };
 
 export type GuruIntentResult = {
@@ -139,4 +144,9 @@ export type GuruIntentResult = {
   n8n_workflow: string | null;
   clarification: string | null;
   invented_details: false;
+  goal?: string;
+  languages?: string[];
+  preferred_language?: string;
+  execution_requested?: boolean;
+  actions?: string[];
 };

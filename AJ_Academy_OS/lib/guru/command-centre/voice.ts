@@ -1,10 +1,12 @@
 import { isAiProviderId } from "@/lib/integrations/ai/catalog";
 import { modelSupportsAudioInput, modelSupportsSpeechOutput } from "@/lib/integrations/ai/capabilities";
 import { readCachedModels, readModelVerifications } from "@/lib/integrations/ai/config";
+import { pickPreferredGeminiTranscriptionModel } from "@/lib/integrations/ai/models";
 import { speakAiText, transcribeAiAudio } from "@/lib/integrations/ai/generate";
 import { completeGuruPrompt, getGuruProviderStatus } from "@/lib/guru/command-centre/providers";
 import { listProviderConfigs } from "@/lib/integrations/configStore";
 import { getCachedGuruRuntimeSecrets, hydrateIntegrationRuntimeSecrets } from "@/lib/integrations/runtimeSecrets";
+import { assertAiUsageAllowed, recordAiUsage } from "@/lib/integrations/ai/usage";
 
 export type VoiceTranscript = {
   text: string;
@@ -12,7 +14,9 @@ export type VoiceTranscript = {
   provider: string;
   language_hint: string | null;
   error?: string | null;
-  code?: "silent_audio" | "no_speech" | "transcription_failed" | "live_disabled" | null;
+  code?: "silent_audio" | "no_speech" | "transcription_failed" | "live_disabled" | "browser_fallback" | "network" | null;
+  fallback?: boolean;
+  source_label?: string;
 };
 
 export type VoiceSpeech = {
@@ -23,7 +27,7 @@ export type VoiceSpeech = {
   text: string;
 };
 
-const MAX_AUDIO_BYTES = 2_500_000;
+const MAX_AUDIO_BYTES = 12_000_000;
 
 export function decodeAudioPayload(audioBase64: unknown): Buffer | null {
   if (typeof audioBase64 !== "string" || !audioBase64.trim()) return null;
@@ -43,7 +47,7 @@ async function assignmentSupportsAudio(providerId: string, model: string): Promi
   const row = configs.find((item) => item.config_key === providerId);
   const cached = readCachedModels(row?.public_config ?? {}).find((item) => item.id === model);
   const verification = readModelVerifications(row?.public_config ?? {})[model];
-  return modelSupportsAudioInput(cached, verification);
+  return modelSupportsAudioInput(cached, verification, providerId === "gemini" ? `gemini:${model}` : model);
 }
 
 async function assignmentSupportsSpeech(providerId: string, model: string): Promise<boolean> {
@@ -55,52 +59,111 @@ async function assignmentSupportsSpeech(providerId: string, model: string): Prom
   return modelSupportsSpeechOutput(cached, verification);
 }
 
+async function resolveTranscriptionAssignment(): Promise<{ provider: string; model: string } | null> {
+  const runtime = getCachedGuruRuntimeSecrets();
+  const assigned = runtime.transcription;
+  if (isAiProviderId(assigned.provider)) {
+    const provider = runtime.providers[assigned.provider];
+    const model = assigned.model || provider.model;
+    if (provider.ready && model) return { provider: assigned.provider, model };
+  }
+  if (runtime.geminiReady) {
+    const configs = await listProviderConfigs();
+    const gemini = configs.find((item) => item.config_key === "gemini");
+    const cached = readCachedModels(gemini?.public_config ?? {});
+    const model = pickPreferredGeminiTranscriptionModel(cached, runtime.providers.gemini.model || runtime.geminiModel);
+    if (model) return { provider: "gemini", model };
+  }
+  return null;
+}
+
+function browserFallback(text: string, languageHint: string | null, liveDisabled: boolean): VoiceTranscript {
+  return {
+    text,
+    mocked: true,
+    provider: "browser",
+    language_hint: languageHint,
+    fallback: true,
+    source_label: "Browser speech recognition fallback. Device language may be wrong for Tamil or Tanglish.",
+    code: liveDisabled ? "live_disabled" : "browser_fallback",
+  };
+}
+
 export async function transcribeVoice(input: {
   audioBase64: unknown;
   mimeType?: unknown;
   browserTranscript?: unknown;
   languageHint?: unknown;
+  allowBrowserFallback?: unknown;
+  userId?: string;
 }): Promise<VoiceTranscript> {
   await hydrateIntegrationRuntimeSecrets();
   const browserTranscript = typeof input.browserTranscript === "string" ? input.browserTranscript.trim() : "";
   const languageHint = typeof input.languageHint === "string" ? input.languageHint : null;
+  const allowBrowserFallback = input.allowBrowserFallback === true || Boolean(browserTranscript);
   const audio = decodeAudioPayload(input.audioBase64);
-  const mimeType = typeof input.mimeType === "string" ? input.mimeType : "audio/webm";
+  const mimeType = typeof input.mimeType === "string" ? input.mimeType : "audio/wav";
   const status = getGuruProviderStatus();
   const runtime = getCachedGuruRuntimeSecrets();
-  const assignment = runtime.transcription;
 
-  if (status.live_calls_enabled && audio && isAiProviderId(assignment.provider)) {
-    const provider = runtime.providers[assignment.provider];
-    const model = assignment.model || provider.model;
-    if (provider.ready && (await assignmentSupportsAudio(assignment.provider, model))) {
+  if (status.live_calls_enabled && audio) {
+    const assignment = await resolveTranscriptionAssignment();
+    if (assignment && isAiProviderId(assignment.provider) && (await assignmentSupportsAudio(assignment.provider, assignment.model))) {
+      const provider = runtime.providers[assignment.provider];
       try {
+        const usage = await assertAiUsageAllowed(input.userId || "system", runtime.cost);
+        if (!usage.ok) throw new Error(usage.error);
         const text = await transcribeAiAudio({
           provider: assignment.provider,
           apiKey: provider.key,
           baseUrl: provider.baseUrl,
-          model,
+          model: assignment.model,
           audio,
           mimeType,
-          timeoutMs: runtime.cost.request_timeout_ms,
+          timeoutMs: Math.max(runtime.cost.request_timeout_ms, 30000),
         });
-        return { text, mocked: false, provider: assignment.provider, language_hint: languageHint };
-      } catch {
-        if (browserTranscript) {
-          return { text: browserTranscript, mocked: true, provider: "browser", language_hint: languageHint };
+        await recordAiUsage({
+          userId: input.userId || "system",
+          provider: assignment.provider,
+          model: assignment.model,
+          task: "transcription",
+        });
+        if (!text.trim()) {
+          return {
+            text: "",
+            mocked: false,
+            provider: assignment.provider,
+            language_hint: languageHint,
+            error: "No speech was recognised. You can type or edit the message.",
+            code: "no_speech",
+            source_label: "AI transcription",
+          };
         }
         return {
-          text: "Mock result: transcription failed. Edit the text and send it as a command.",
-          mocked: true,
-          provider: "mock",
+          text: text.trim(),
+          mocked: false,
+          provider: assignment.provider,
           language_hint: languageHint,
+          source_label: "AI transcription",
+        };
+      } catch {
+        if (allowBrowserFallback && browserTranscript) {
+          return browserFallback(browserTranscript, languageHint, false);
+        }
+        return {
+          text: "",
+          mocked: true,
+          provider: assignment.provider,
+          language_hint: languageHint,
+          error: "AI transcription failed. You can edit or type the message, or use the labelled browser fallback.",
+          code: "transcription_failed",
         };
       }
     }
   }
 
-  if (browserTranscript) {
-    return { text: browserTranscript, mocked: true, provider: "browser", language_hint: languageHint };
+  if (allowBrowserFallback && browserTranscript) {
+    return browserFallback(browserTranscript, languageHint, !status.live_calls_enabled);
   }
   if (audio && audio.length < 800) {
     return {
@@ -118,7 +181,7 @@ export async function transcribeVoice(input: {
       mocked: true,
       provider: "mock",
       language_hint: languageHint,
-      error: "Browser speech recognition did not capture text, and live transcription is currently disabled.",
+      error: "Live AI transcription is off until the Super Admin pilot is approved. You can type the message, or use the labelled browser fallback.",
       code: "live_disabled",
     };
   }
@@ -128,7 +191,7 @@ export async function transcribeVoice(input: {
       mocked: true,
       provider: "mock",
       language_hint: languageHint,
-      error: "Transcription failed. The assigned model is not verified for audio, or the provider did not return text.",
+      error: "Transcription failed. The assigned model is not ready for audio, or the provider did not return text.",
       code: "transcription_failed",
     };
   }

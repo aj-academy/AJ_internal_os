@@ -524,11 +524,11 @@ Run **`aj_guru_command_centre_schema.sql`** after `aj_guru_knowledge_schema.sql`
 - Action and execution writes are limited to the guarded server-side `service_role`
 - Approval decisions use `aj_guru_command_decide_action`, which is atomic, idempotent, and executable only by `service_role`
 - `aj_guru_command_release_fixes_schema.sql` adds persistent n8n workflow idempotency claims, executable only by `service_role`
-- Provider calls stay disabled until OpenAI/Grok credentials are configured and `GURU_LIVE_PROVIDER_CALLS=true`
+- Provider calls stay disabled until credentials are configured, Super Admin enables the live AI pilot, and `GURU_LIVE_PROVIDER_CALLS=true`. The pilot does not enable CRM writes or outbound messages.
 - Human approval is required before external communication, CRM writes, or n8n workflow execution; this phase records dry-runs only
 - App: Admin sidebar **Company Resources → GURU AI – Command Centre** → `/admin/guru/command-center`
 - Employees: **GURU AI** → `/employee/guru` for role-limited chat, click-to-record voice, and attachments
-- The Command Centre is a conversational assistant. Ordinary questions do not create workflow actions. Attachments are analysed only and are not imported into CRM. No extra SQL is required for this interface.
+- The Command Centre is a conversational assistant. Ordinary questions do not create workflow actions. Attachments are analysed only and are not imported into CRM. No extra SQL is required for this interface or for the multilingual live AI pilot settings.
 - Local setup: `AJ_Academy_OS/docs/GURU_COMMAND_CENTRE.md`
 - Release candidate: `AJ_Academy_OS/docs/GURU_COMMAND_CENTRE_RELEASE_CANDIDATE.md`
 

@@ -349,6 +349,7 @@ describe("Integration configuration security", () => {
     });
     assert.equal(fetched, false);
     assert.equal(transcript.provider, "browser");
+    assert.equal(transcript.fallback, true);
     assert.equal(transcript.text, "வணக்கம் create lead");
   });
 

@@ -4,6 +4,7 @@ import { assertAiUsageAllowed, estimateCostUsd, recordAiUsage } from "@/lib/inte
 import type { AiAssignment, AiProviderId } from "@/lib/integrations/ai/types";
 import { hydrateIntegrationRuntimeSecrets, getCachedGuruRuntimeSecrets } from "@/lib/integrations/runtimeSecrets";
 import type { GuruProviderStatus } from "@/types/guru-command-centre";
+import { GURU_MASTER_INSTRUCTIONS } from "@/lib/guru/command-centre/masterInstructions";
 
 function readEnv(name: string): string {
   return (process.env[name] || "").trim();
@@ -20,12 +21,17 @@ function assignmentReady(assignment: AiAssignment): boolean {
   return Boolean(provider?.ready && (assignment.model || provider.model));
 }
 
+export function liveAiPilotAllowed(): boolean {
+  const runtime = getCachedGuruRuntimeSecrets();
+  return runtime.liveAiPilotEnabled && liveProviderCallsAllowed();
+}
+
 export function getGuruProviderStatus(): GuruProviderStatus {
   const runtime = getCachedGuruRuntimeSecrets();
   const conversation = runtime.conversation.provider === "mock" ? runtime.defaultProvider : runtime.conversation.provider;
   const selectedReady = isAiProviderId(conversation) ? assignmentReady({ provider: conversation, model: runtime.conversation.model || runtime.providers[conversation].model }) : false;
   const live_calls_enabled =
-    runtime.aiEnabled && conversation !== "mock" && selectedReady && liveProviderCallsAllowed();
+    runtime.aiEnabled && conversation !== "mock" && selectedReady && liveAiPilotAllowed();
   return {
     openai_configured: Boolean(runtime.openaiKey),
     grok_configured: Boolean(runtime.grokKey),
@@ -35,6 +41,8 @@ export function getGuruProviderStatus(): GuruProviderStatus {
       .map((provider) => provider.id),
     default_provider: runtime.defaultProvider,
     live_calls_enabled,
+    live_ai_pilot_enabled: runtime.liveAiPilotEnabled,
+    live_writes_enabled: false,
     active_provider: live_calls_enabled && isAiProviderId(conversation) ? conversation : "mock",
   };
 }
@@ -45,7 +53,13 @@ type ProviderResult = {
   provider: AiProviderId | "mock";
 };
 
-async function callAssignment(assignment: AiAssignment, prompt: string, json: boolean, userId: string): Promise<ProviderResult> {
+async function callAssignment(
+  assignment: AiAssignment,
+  prompt: string,
+  json: boolean,
+  userId: string,
+  options?: { jsonSchema?: Record<string, unknown>; system?: string },
+): Promise<ProviderResult> {
   if (!isAiProviderId(assignment.provider)) throw new Error("No live AI provider is assigned.");
   const runtime = getCachedGuruRuntimeSecrets();
   const provider = runtime.providers[assignment.provider];
@@ -60,8 +74,10 @@ async function callAssignment(assignment: AiAssignment, prompt: string, json: bo
     model,
     prompt,
     json,
+    jsonSchema: options?.jsonSchema,
     maxOutputTokens: runtime.cost.max_output_tokens,
     timeoutMs: runtime.cost.request_timeout_ms,
+    system: options?.system ?? GURU_MASTER_INSTRUCTIONS,
   });
   await recordAiUsage({
     userId,
@@ -83,6 +99,7 @@ export async function completeGuruPrompt(
   mockText: string,
   json = false,
   userId = "system",
+  options?: { jsonSchema?: Record<string, unknown>; system?: string },
 ): Promise<ProviderResult> {
   await hydrateIntegrationRuntimeSecrets();
   const runtime = getCachedGuruRuntimeSecrets();
@@ -96,17 +113,17 @@ export async function completeGuruPrompt(
       ? { provider: runtime.defaultProvider, model: isAiProviderId(runtime.defaultProvider) ? runtime.providers[runtime.defaultProvider].model : "" }
       : primary;
   try {
-    return await callAssignment(assignment, prompt, json, userId);
+    return await callAssignment(assignment, prompt, json, userId, options);
   } catch {
     if (runtime.fallback && assignmentReady(runtime.fallback) && runtime.fallback.provider !== assignment.provider) {
       try {
-        return await callAssignment(runtime.fallback, prompt, json, userId);
+        return await callAssignment(runtime.fallback, prompt, json, userId, options);
       } catch {
         // Keep the original failure path.
       }
     }
     return {
-      text: `${mockText}\n\nMock result: the configured provider call failed, so GURU used a simulated response.`,
+      text: `${mockText}\n\nThe configured AI provider could not complete this request. You can edit the message and try again.`,
       mocked: true,
       provider: "mock",
     };

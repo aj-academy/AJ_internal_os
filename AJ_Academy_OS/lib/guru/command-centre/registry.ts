@@ -1,4 +1,5 @@
 import type { GuruCapabilityDefinition, GuruCommandCapability } from "@/types/guru-command-centre";
+import { classifySemantically } from "@/lib/guru/command-centre/semanticIntent";
 
 export const GURU_CAPABILITY_REGISTRY: GuruCapabilityDefinition[] = [
   {
@@ -168,36 +169,13 @@ export const GURU_CAPABILITY_REGISTRY: GuruCapabilityDefinition[] = [
   },
 ];
 
-const KEYWORDS: Array<{ id: GuruCommandCapability; terms: string[] }> = [
-  { id: "whatsapp_draft", terms: ["whatsapp", "wa.me", "வாட்ஸ்அப்", "வ्हाट्सऐप"] },
-  { id: "email_draft", terms: ["email draft", "draft email", "email", "மின்னஞ்சல்"] },
-  { id: "social_content_planning", terms: ["social", "instagram", "facebook", "linkedin", "content plan"] },
-  { id: "proposal_preparation", terms: ["proposal", "quotation", "quote"] },
-  { id: "daily_business_report", terms: ["daily report", "business report", "today's report", "eod", "அறிக்கை"] },
-  { id: "lead_create", terms: ["create lead", "create a lead", "new lead", "lead create", "லீட் உருவாக்கு", "lead pannu"] },
-  { id: "college_visit_record", terms: ["college visit", "கல்லூரி", "college visit pannu", "campus visit"] },
-  { id: "counselling_update", terms: ["counselling update", "counseling update", "கவுன்சலிங்"] },
-  { id: "follow_up_reminder", terms: ["reminder", "follow-up reminder", "நினைவூட்டல்", "naalai follow"] },
-  { id: "task_assign", terms: ["assign task", "task assign", "பணி"] },
-  { id: "n8n_workflow_request", terms: ["n8n", "workflow request", "website-lead-intake"] },
-  { id: "lead_search", terms: ["search lead", "find lead", "லீட் தேடு", "lead thedu"] },
-  { id: "lead_generation", terms: ["lead generation", "generate lead", "intake", "campaign lead"] },
-  { id: "follow_up_planning", terms: ["follow-up", "follow up", "callback plan"] },
-  { id: "crm_lead_analysis", terms: ["analyse", "analyze", "lead analysis", "pipeline", "crm lead"] },
-];
-
 export function getCapability(id: string): GuruCapabilityDefinition | null {
   return GURU_CAPABILITY_REGISTRY.find((item) => item.id === id) ?? null;
 }
 
 export function matchedCapability(command: string): GuruCapabilityDefinition | null {
-  const text = command.trim().toLowerCase();
-  for (const entry of KEYWORDS) {
-    if (entry.terms.some((term) => text.includes(term))) {
-      return getCapability(entry.id)!;
-    }
-  }
-  return null;
+  const classified = classifySemantically(command);
+  return classified.action ? getCapability(classified.action) : null;
 }
 
 export function classifyCommand(command: string): GuruCapabilityDefinition {
@@ -205,7 +183,7 @@ export function classifyCommand(command: string): GuruCapabilityDefinition {
 }
 
 export function isConversationalCommand(command: string): boolean {
-  return matchedCapability(command) == null;
+  return classifySemantically(command).kind === "conversation";
 }
 
 function commandCards(items: GuruCapabilityDefinition[]) {

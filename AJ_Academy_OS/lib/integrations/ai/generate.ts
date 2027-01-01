@@ -1,7 +1,9 @@
 import { classifyProviderHttpError, readSafeErrorBody } from "./errors";
 import { aiFetch, joinProviderUrl, providerHeaders } from "./http";
 import { AI_PROVIDER_DEFINITIONS } from "./catalog";
+import { geminiAudioApiForModel } from "./models";
 import type { AiProviderId } from "./types";
+import { GURU_MASTER_INSTRUCTIONS, GURU_TRANSCRIPTION_INSTRUCTIONS } from "@/lib/guru/command-centre/masterInstructions";
 
 export type AiGenerateResult = {
   text: string;
@@ -20,14 +22,13 @@ export async function generateAiText(input: {
   model: string;
   prompt: string;
   json?: boolean;
+  jsonSchema?: Record<string, unknown>;
   maxOutputTokens: number;
   timeoutMs: number;
   system?: string;
 }): Promise<AiGenerateResult> {
   const family = AI_PROVIDER_DEFINITIONS[input.provider].family;
-  const system =
-    input.system ??
-    "You are GURU for AJ Academy. Use only the supplied published knowledge and CRM summary. Never claim a message was sent or a CRM record was changed.";
+  const system = input.system ?? GURU_MASTER_INSTRUCTIONS;
 
   if (family === "gemini") {
     const response = await aiFetch(
@@ -36,11 +37,13 @@ export async function generateAiText(input: {
         method: "POST",
         headers: providerHeaders(input.provider, input.apiKey),
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: `${system}\n\n${input.prompt}` }] }],
+          systemInstruction: { parts: [{ text: system }] },
+          contents: [{ role: "user", parts: [{ text: input.prompt }] }],
           generationConfig: {
             temperature: 0.2,
             maxOutputTokens: input.maxOutputTokens,
             ...(input.json ? { responseMimeType: "application/json" } : {}),
+            ...(input.json && input.jsonSchema ? { responseSchema: input.jsonSchema } : {}),
           },
         }),
       },
@@ -103,7 +106,11 @@ export async function generateAiText(input: {
         model: input.model,
         temperature: 0.2,
         max_tokens: input.maxOutputTokens,
-        ...(input.json ? { response_format: { type: "json_object" } } : {}),
+        ...(input.json
+          ? input.jsonSchema
+            ? { response_format: { type: "json_schema", json_schema: { name: "guru_intent", schema: input.jsonSchema } } }
+            : { response_format: { type: "json_object" } }
+          : {}),
         messages: [
           { role: "system", content: system },
           { role: "user", content: input.prompt },
@@ -139,26 +146,30 @@ export async function transcribeAiAudio(input: {
 }): Promise<string> {
   const family = AI_PROVIDER_DEFINITIONS[input.provider].family;
   if (family === "gemini") {
+    if (geminiAudioApiForModel(input.model) === "unsupported") {
+      throw new Error("The selected Gemini model cannot transcribe audio.");
+    }
+    const mimeType = normalizeAudioMime(input.mimeType);
     const response = await aiFetch(
       joinProviderUrl(input.baseUrl, `/models/${encodeURIComponent(input.model)}:generateContent`),
       {
         method: "POST",
         headers: providerHeaders(input.provider, input.apiKey),
         body: JSON.stringify({
+          systemInstruction: { parts: [{ text: GURU_TRANSCRIPTION_INSTRUCTIONS }] },
           contents: [
             {
               role: "user",
               parts: [
-                {
-                  text: "Transcribe this employee speech. Keep Tamil, English, Tanglish, Hindi, names, dates, amounts, phones, and addresses. Do not translate unless needed for names. Return only the transcript.",
-                },
-                { inline_data: { mime_type: input.mimeType || "audio/webm", data: input.audio.toString("base64") } },
+                { text: "Return only the transcript of this recording." },
+                { inline_data: { mime_type: mimeType, data: input.audio.toString("base64") } },
               ],
             },
           ],
+          generationConfig: { temperature: 0, maxOutputTokens: 2048 },
         }),
       },
-      input.timeoutMs,
+      Math.max(input.timeoutMs, 30000),
     );
     if (!response.ok) {
       throw new Error(classifyProviderHttpError(response.status, await readSafeErrorBody(response)).message);
@@ -177,6 +188,7 @@ export async function transcribeAiAudio(input: {
 
   const form = new FormData();
   form.set("model", input.model);
+  form.set("prompt", "Preserve Tamil, English, Tanglish, Hindi, names, phones, dates, amounts, and college names. Do not translate business details.");
   form.set("file", new Blob([new Uint8Array(input.audio)], { type: input.mimeType || "audio/webm" }), "speech.webm");
   const headers = providerHeaders(input.provider, input.apiKey);
   delete headers["content-type"];
@@ -191,6 +203,13 @@ export async function transcribeAiAudio(input: {
   const payload = (await response.json()) as { text?: string };
   if (!payload.text?.trim()) throw new Error("Provider returned an empty transcript.");
   return payload.text.trim();
+}
+
+function normalizeAudioMime(mimeType: string): string {
+  const value = (mimeType || "audio/wav").split(";")[0].trim().toLowerCase();
+  if (value === "audio/mp3") return "audio/mpeg";
+  if (value === "audio/x-wav" || value === "audio/wave") return "audio/wav";
+  return value || "audio/wav";
 }
 
 export async function speakAiText(input: {
