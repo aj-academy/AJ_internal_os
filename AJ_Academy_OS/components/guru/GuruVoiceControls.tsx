@@ -1,14 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Mic, Square, Volume2 } from "lucide-react";
+import { Mic, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
-  createPushToTalkSession,
+  createClickToTalkSession,
+  isSilentPcm,
+  microphoneErrorMessage,
   playbackLanguage,
   recorderMimeType,
   speechRecognitionLang,
   stopMediaTracks,
+  VOICE_ERROR_MESSAGES,
 } from "@/lib/guru/command-centre/voiceUi";
 
 type SpeechRecognitionLike = {
@@ -16,15 +19,17 @@ type SpeechRecognitionLike = {
   interimResults: boolean;
   continuous: boolean;
   onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((event?: { error?: string }) => void) | null;
+  onend: (() => void) | null;
   start: () => void;
   stop: () => void;
   abort?: () => void;
 };
 
 function getSpeechRecognition(): SpeechRecognitionLike | null {
-  const ctor = (window as Window & { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike })
-    .SpeechRecognition ||
+  const ctor =
+    (window as Window & { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike })
+      .SpeechRecognition ||
     (window as Window & { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
   return ctor ? new ctor() : null;
 }
@@ -37,26 +42,49 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
+function formatTimer(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
 export function GuruVoiceControls(props: {
   apiBase: string;
   disabled?: boolean;
   onTranscript: (text: string) => void;
-  speakText?: string;
 }) {
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [levels, setLevels] = useState<number[]>(Array.from({ length: 16 }, () => 8));
   const mediaRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const browserTextRef = useRef("");
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const sessionRef = useRef(createPushToTalkSession());
+  const sessionRef = useRef(createClickToTalkSession());
   const abortRef = useRef<AbortController | null>(null);
   const tokenRef = useRef<number | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const peakRef = useRef(0);
+  const keepRecognisingRef = useRef(false);
+
+  function stopMeters() {
+    if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    if (timerRef.current != null) window.clearInterval(timerRef.current);
+    timerRef.current = null;
+    void audioContextRef.current?.close().catch(() => undefined);
+    audioContextRef.current = null;
+    analyserRef.current = null;
+  }
 
   function releaseMicrophone() {
+    keepRecognisingRef.current = false;
     try {
       recognitionRef.current?.abort?.();
       recognitionRef.current?.stop();
@@ -76,6 +104,7 @@ export function GuruVoiceControls(props: {
     stopMediaTracks(streamRef.current);
     mediaRef.current = null;
     streamRef.current = null;
+    stopMeters();
   }
 
   function cancelRecording() {
@@ -86,42 +115,101 @@ export function GuruVoiceControls(props: {
     releaseMicrophone();
     setRecording(false);
     setBusy(false);
+    setSeconds(0);
   }
 
   useEffect(() => {
     function onHide() {
       cancelRecording();
       window.speechSynthesis.cancel();
-      audioRef.current?.pause();
     }
     function onVisibility() {
       if (document.visibilityState === "hidden") onHide();
     }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") cancelRecording();
-    }
     window.addEventListener("pagehide", onHide);
     window.addEventListener("beforeunload", onHide);
     document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("keydown", onKey);
     return () => {
       onHide();
       window.removeEventListener("pagehide", onHide);
       window.removeEventListener("beforeunload", onHide);
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("keydown", onKey);
     };
     // Voice session cleanup must run on unmount and navigation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  function startRecognition() {
+    const recognition = getSpeechRecognition();
+    if (!recognition) return;
+    recognition.lang = speechRecognitionLang(navigator.language);
+    recognition.interimResults = true;
+    recognition.continuous = true;
+    recognition.onresult = (event) => {
+      const text = Array.from(event.results)
+        .map((result) => result[0]?.transcript ?? "")
+        .join(" ")
+        .trim();
+      if (text) browserTextRef.current = text;
+    };
+    recognition.onerror = () => undefined;
+    recognition.onend = () => {
+      if (keepRecognisingRef.current) {
+        try {
+          recognition.start();
+        } catch {
+          // Browser recognition may refuse an immediate restart.
+        }
+      }
+    };
+    try {
+      recognition.start();
+      recognitionRef.current = recognition;
+    } catch {
+      recognitionRef.current = null;
+    }
+  }
+
+  function startMeters(stream: MediaStream) {
+    try {
+      const context = new AudioContext();
+      void context.resume().catch(() => undefined);
+      const source = context.createMediaStreamSource(stream);
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+      audioContextRef.current = context;
+      analyserRef.current = analyser;
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        analyser.getByteTimeDomainData(data);
+        const samples = Array.from(data, (value) => (value - 128) / 128);
+        peakRef.current = Math.max(peakRef.current, ...samples.map((value) => Math.abs(value)));
+        const next = Array.from({ length: 16 }, (_, index) => {
+          const sample = Math.abs(samples[index * 4] ?? 0);
+          return Math.max(8, Math.round(sample * 48));
+        });
+        setLevels(next);
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+    } catch {
+      peakRef.current = 1;
+    }
+  }
+
   async function startRecording() {
     if (props.disabled || busy) return;
+    if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError(VOICE_ERROR_MESSAGES.unsupported_browser);
+      return;
+    }
     const token = sessionRef.current.begin();
     if (token == null) return;
     tokenRef.current = token;
     setError(null);
     browserTextRef.current = "";
+    peakRef.current = 0;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!sessionRef.current.shouldKeep(token)) {
@@ -130,52 +218,40 @@ export function GuruVoiceControls(props: {
       }
       streamRef.current = stream;
       const mimeType = recorderMimeType(
-        typeof MediaRecorder !== "undefined" && typeof MediaRecorder.isTypeSupported === "function"
-          ? (type) => MediaRecorder.isTypeSupported(type)
-          : undefined,
+        typeof MediaRecorder.isTypeSupported === "function" ? (type) => MediaRecorder.isTypeSupported(type) : undefined,
       );
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       chunksRef.current = [];
       recorder.ondataavailable = (event) => {
         if (event.data.size) chunksRef.current.push(event.data);
       };
-      recorder.start();
+      recorder.start(250);
       mediaRef.current = recorder;
-      const recognition = getSpeechRecognition();
-      if (recognition) {
-        recognition.lang = speechRecognitionLang(navigator.language);
-        recognition.interimResults = false;
-        recognition.continuous = false;
-        recognition.onresult = (event) => {
-          const text = Array.from(event.results)
-            .map((result) => result[0]?.transcript ?? "")
-            .join(" ")
-            .trim();
-          browserTextRef.current = text;
-        };
-        recognition.onerror = () => undefined;
-        recognition.start();
-        recognitionRef.current = recognition;
-      }
+      keepRecognisingRef.current = true;
+      startRecognition();
+      startMeters(stream);
       if (!sessionRef.current.markRecording(token)) {
         releaseMicrophone();
         return;
       }
+      setSeconds(0);
+      timerRef.current = window.setInterval(() => setSeconds((value) => value + 1), 1000);
       setRecording(true);
-    } catch {
-      sessionRef.current.finish();
+    } catch (error) {
+      sessionRef.current.reset();
       tokenRef.current = null;
       releaseMicrophone();
       setRecording(false);
-      setError("Microphone access was blocked. Allow the microphone for this site, then try again.");
+      setError(microphoneErrorMessage(error));
     }
   }
 
-  async function stopRecording() {
-    if (!sessionRef.current.release()) return;
+  async function finishRecording() {
+    if (!sessionRef.current.finish()) return;
     const token = tokenRef.current;
     setRecording(false);
     setBusy(true);
+    keepRecognisingRef.current = false;
     recognitionRef.current?.stop();
     const recorder = mediaRef.current;
     const blob = await new Promise<Blob>((resolve) => {
@@ -197,11 +273,22 @@ export function GuruVoiceControls(props: {
     });
     mediaRef.current = null;
     streamRef.current = null;
-    if (sessionRef.current.cancelled || (token != null && !sessionRef.current.shouldKeep(token) && sessionRef.current.phase !== "stopping")) {
-      sessionRef.current.finish();
+    stopMeters();
+    await new Promise((resolve) => window.setTimeout(resolve, 350));
+    if (sessionRef.current.cancelled || (token != null && token !== tokenRef.current && sessionRef.current.phase === "idle")) {
+      sessionRef.current.reset();
       setBusy(false);
       return;
     }
+    if (!blob.size || (peakRef.current > 0 && isSilentPcm([peakRef.current]))) {
+      sessionRef.current.reset();
+      tokenRef.current = null;
+      setBusy(false);
+      setSeconds(0);
+      setError(VOICE_ERROR_MESSAGES.silent_audio);
+      return;
+    }
+    sessionRef.current.markTranscribing();
     const controller = new AbortController();
     abortRef.current = controller;
     try {
@@ -210,7 +297,7 @@ export function GuruVoiceControls(props: {
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
-          audio_base64: blob.size ? await blobToBase64(blob) : "",
+          audio_base64: await blobToBase64(blob),
           mime_type: blob.type || "audio/webm",
           browser_transcript: browserTextRef.current,
           language_hint: speechRecognitionLang(typeof navigator !== "undefined" ? navigator.language : "ta-IN"),
@@ -218,93 +305,79 @@ export function GuruVoiceControls(props: {
       });
       const payload = (await res.json()) as { text?: string; error?: string };
       if (!res.ok) {
-        setError(payload.error ?? "Could not transcribe the recording.");
+        setError(payload.error ?? VOICE_ERROR_MESSAGES.transcription_failed);
       } else if (payload.text) {
         props.onTranscript(payload.text);
       } else {
-        setError("No speech was recognised. You can type or edit the command.");
+        setError(payload.error ?? VOICE_ERROR_MESSAGES.no_speech);
       }
     } catch (error) {
       if (!(error instanceof DOMException && error.name === "AbortError")) {
-        setError("Could not send the recording.");
+        setError(VOICE_ERROR_MESSAGES.transcription_failed);
       }
     }
     abortRef.current = null;
-    sessionRef.current.finish();
+    sessionRef.current.reset();
     tokenRef.current = null;
     setBusy(false);
-  }
-
-  async function playReply() {
-    if (!props.speakText) return;
-    setBusy(true);
-    window.speechSynthesis.cancel();
-    audioRef.current?.pause();
-    try {
-      const res = await fetch(`${props.apiBase}/voice`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "speak", text: props.speakText }),
-      });
-      const payload = (await res.json()) as { audio_base64?: string | null; mime_type?: string | null; text?: string };
-      const spoken = payload.text || props.speakText;
-      if (payload.audio_base64) {
-        const audio = new Audio(`data:${payload.mime_type || "audio/mpeg"};base64,${payload.audio_base64}`);
-        audioRef.current = audio;
-        await audio.play();
-      } else {
-        const utterance = new SpeechSynthesisUtterance(spoken);
-        utterance.lang = playbackLanguage(spoken);
-        window.speechSynthesis.speak(utterance);
-      }
-    } catch {
-      setError("Could not play the voice response.");
-    }
-    setBusy(false);
-  }
-
-  function stopSpeaking() {
-    window.speechSynthesis.cancel();
-    audioRef.current?.pause();
+    setSeconds(0);
   }
 
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="contents">
+      {recording ? (
+        <div className="mb-2 w-full rounded-2xl border border-[#e8dcc8] bg-[#fffdf8] px-3 py-2">
+          <div className="flex items-center justify-between gap-2 text-xs text-[#6b6256]">
+            <span>Recording {formatTimer(seconds)}</span>
+            <span>Tamil, English, Tanglish, Hindi</span>
+          </div>
+          <div className="mt-2 flex h-10 items-end gap-1" aria-hidden="true">
+            {levels.map((level, index) => (
+              <span key={index} className="w-1.5 rounded-full bg-[#c9a227]" style={{ height: `${level}px` }} />
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button type="button" size="sm" onClick={() => void finishRecording()} disabled={busy}>
+              Finish
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={cancelRecording} disabled={busy}>
+              Discard
+            </Button>
+          </div>
+        </div>
+      ) : (
         <Button
           type="button"
-          className="min-h-12 min-w-12 rounded-full"
-          variant={recording ? "destructive" : "default"}
+          className="min-h-11 min-w-11 rounded-full"
+          variant="outline"
           disabled={props.disabled || busy}
-          onPointerDown={(event) => {
-            event.preventDefault();
-            event.currentTarget.setPointerCapture(event.pointerId);
-            void startRecording();
-          }}
-          onPointerUp={() => void stopRecording()}
-          onPointerCancel={() => cancelRecording()}
-          onLostPointerCapture={() => {
-            if (sessionRef.current.phase === "recording" || sessionRef.current.phase === "starting") {
-              void stopRecording();
-            }
-          }}
-          aria-label={recording ? "Stop recording" : "Start recording"}
+          onClick={() => void startRecording()}
+          aria-label="Start recording"
         >
-          {recording ? <Square className="size-5" /> : <Mic className="size-5" />}
-          {recording ? "Recording" : "Hold to talk"}
+          {busy ? <Square className="size-4" /> : <Mic className="size-4" />}
         </Button>
-        <Button type="button" variant="outline" disabled={!props.speakText || busy} onClick={() => void playReply()}>
-          <Volume2 className="size-4" />
-          Play reply
-        </Button>
-        <Button type="button" variant="outline" onClick={stopSpeaking}>
-          Stop speaking
-        </Button>
-      </div>
-      <p className="text-xs text-[#6b6256]">
-        Push to talk only. GURU does not keep the microphone open. Tamil, English, Tanglish, and Hindi can be mixed in one sentence.
-      </p>
-      {error ? <p className="text-xs text-red-700">{error}</p> : null}
+      )}
+      {busy && !recording ? <p className="w-full text-xs text-[#6b6256]">Transcribing the recording…</p> : null}
+      {error ? <p className="w-full text-xs text-red-700">{error}</p> : null}
     </div>
   );
+}
+
+export async function playGuruReply(apiBase: string, text: string): Promise<void> {
+  window.speechSynthesis.cancel();
+  const res = await fetch(`${apiBase}/voice`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode: "speak", text }),
+  });
+  const payload = (await res.json()) as { audio_base64?: string | null; mime_type?: string | null; text?: string };
+  const spoken = payload.text || text;
+  if (payload.audio_base64) {
+    const audio = new Audio(`data:${payload.mime_type || "audio/mpeg"};base64,${payload.audio_base64}`);
+    await audio.play();
+    return;
+  }
+  const utterance = new SpeechSynthesisUtterance(spoken);
+  utterance.lang = playbackLanguage(spoken);
+  window.speechSynthesis.speak(utterance);
 }

@@ -1,14 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, Send } from "lucide-react";
-import { PageHeader } from "@/components/ui/PageHeader";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Copy, Loader2, Menu, PanelLeft, Paperclip, Send, Volume2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { formatDateTimeIST } from "@/lib/datetime";
-import { GuruVoiceControls } from "@/components/guru/GuruVoiceControls";
+import { validateGuruAttachment } from "@/lib/guru/command-centre/attachmentRules";
+import { GuruVoiceControls, playGuruReply } from "@/components/guru/GuruVoiceControls";
 import type {
   GuruCommandAction,
   GuruCommandExecution,
@@ -47,12 +45,34 @@ type BootstrapPayload = {
   knowledge_source?: string;
 };
 
-function previewText(value: unknown): string {
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
+type PendingAttachment = {
+  name: string;
+  size: number;
+  preview: string;
+  kind?: string;
+};
+
+function previewValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return "";
+}
+
+function actionFields(action: GuruCommandAction): Array<{ label: string; value: string }> {
+  const intent = action.preview.intent && typeof action.preview.intent === "object" ? (action.preview.intent as Record<string, unknown>) : {};
+  const fields = intent.fields && typeof intent.fields === "object" ? (intent.fields as Record<string, unknown>) : {};
+  const rows = [
+    { label: "Action", value: action.title },
+    { label: "Name", value: previewValue(fields.name) },
+    { label: "Phone", value: previewValue(fields.phone) },
+    { label: "Lead", value: previewValue(fields.lead) || previewValue(fields.query) },
+    { label: "College", value: previewValue(fields.college_name) },
+    { label: "Task", value: previewValue(fields.task) },
+  ].filter((row) => row.value);
+  if (Array.isArray(intent.missing_fields) && intent.missing_fields.length) {
+    rows.push({ label: "Still needed", value: intent.missing_fields.join(", ") });
   }
+  return rows;
 }
 
 export function GuruCommandCentreWorkbench({
@@ -62,9 +82,11 @@ export function GuruCommandCentreWorkbench({
   apiBase?: string;
   showGateway?: boolean;
 }) {
+  const isAdminSurface = apiBase.startsWith("/api/admin/");
   const [command, setCommand] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [retryCommand, setRetryCommand] = useState<string | null>(null);
   const [deciding, setDeciding] = useState<"approve" | "reject" | "cancel" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sessions, setSessions] = useState<GuruCommandSession[]>([]);
@@ -73,17 +95,33 @@ export function GuruCommandCentreWorkbench({
   const [knowledgeSource, setKnowledgeSource] = useState("aj_guru_knowledge_published");
   const [turn, setTurn] = useState<CommandTurn | null>(null);
   const [gateway, setGateway] = useState<GatewayStatus | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyCollapsed, setHistoryCollapsed] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [attachmentSummary, setAttachmentSummary] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const pendingAction = useMemo(
-    () => turn?.actions.find((action) => action.status === "proposed") ?? null,
+    () => turn?.actions.find((action) => action.status === "proposed" && action.requires_approval) ?? null,
     [turn],
   );
-  const latestAction = pendingAction ?? turn?.actions[0] ?? null;
-  const latestExecution = turn?.executions[0] ?? null;
+
+  const filteredSessions = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return sessions;
+    return sessions.filter((session) => session.title.toLowerCase().includes(query));
+  }, [search, sessions]);
+
+  const conversationStarted = Boolean(turn?.messages.length);
 
   const applyPayload = useCallback((payload: BootstrapPayload) => {
     if (payload.sessions) setSessions(payload.sessions);
-    if (payload.suggested_commands) setSuggested(payload.suggested_commands);
+    if (payload.suggested_commands) setSuggested(payload.suggested_commands.slice(0, 4));
     if (payload.providers) setProviders(payload.providers);
     if (payload.knowledge_source) setKnowledgeSource(payload.knowledge_source);
     if (payload.turn !== undefined) setTurn(payload.turn);
@@ -97,7 +135,7 @@ export function GuruCommandCentreWorkbench({
       const res = await fetch(`${apiBase}${qs}`);
       const payload = (await res.json()) as BootstrapPayload;
       if (!res.ok) {
-        setError(payload.error ?? "Could not load the Command Centre.");
+        setError(payload.error ?? "Could not load GURU.");
         setLoading(false);
         return;
       }
@@ -128,23 +166,35 @@ export function GuruCommandCentreWorkbench({
     return () => window.clearTimeout(timer);
   }, [load, loadGateway]);
 
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+  }, [turn?.messages.length, submitting]);
+
   async function submit(nextCommand = command) {
     const text = nextCommand.trim();
-    if (!text || submitting) return;
+    if ((!text && !attachmentSummary) || submitting) return;
     setSubmitting(true);
     setError(null);
+    setRetryCommand(text);
     const res = await fetch(apiBase, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command: text, session_id: turn?.session.id }),
+      body: JSON.stringify({
+        command: text,
+        session_id: turn?.session.id,
+        attachment_summary: attachmentSummary || undefined,
+      }),
     });
     const payload = (await res.json()) as BootstrapPayload;
     if (!res.ok) {
-      setError(payload.error ?? "Could not process the command.");
+      setError(payload.error ?? "Could not process the message.");
       setSubmitting(false);
       return;
     }
     setCommand("");
+    setAttachments([]);
+    setAttachmentSummary("");
+    setRetryCommand(null);
     applyPayload(payload);
     await load(payload.turn?.session.id);
     if (payload.turn) setTurn(payload.turn);
@@ -167,52 +217,126 @@ export function GuruCommandCentreWorkbench({
       return;
     }
     applyPayload(payload);
+    if (payload.turn) setTurn(payload.turn);
     setDeciding(null);
   }
 
+  async function onFiles(files: FileList | null) {
+    if (!files?.length) return;
+    const chosen = Array.from(files).slice(0, 3);
+    for (const file of chosen) {
+      const valid = validateGuruAttachment({ name: file.name, type: file.type, size: file.size });
+      if (!valid.ok) {
+        setError(valid.error);
+        return;
+      }
+    }
+    setUploading(true);
+    setError(null);
+    const form = new FormData();
+    for (const file of chosen) form.append("files", file);
+    const res = await fetch(`${apiBase}/attachments`, { method: "POST", body: form });
+    const payload = (await res.json()) as {
+      error?: string;
+      summary?: string;
+      attachments?: PendingAttachment[];
+    };
+    setUploading(false);
+    if (!res.ok) {
+      setError(payload.error ?? "Could not read the attachment.");
+      return;
+    }
+    setAttachments(payload.attachments ?? chosen.map((file) => ({ name: file.name, size: file.size, preview: file.name })));
+    setAttachmentSummary(payload.summary ?? "");
+  }
+
+  function startNewConversation() {
+    setTurn(null);
+    setCommand("");
+    setAttachments([]);
+    setAttachmentSummary("");
+    setError(null);
+    setHistoryOpen(false);
+  }
+
+  const historyVisibleDesktop = !historyCollapsed;
+
   return (
-    <section className="space-y-4">
-      <PageHeader
-        kicker="GURU AI"
-        title="Command Centre"
-        description="Speak or type in Tamil, English, Tanglish, or Hindi. GURU asks for missing details, then waits for approval before CRM writes, messages, or n8n workflows."
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <Badge variant={providers?.live_calls_enabled ? "default" : "secondary"}>
-              {providers?.live_calls_enabled ? `Live ${providers.active_provider}` : "Mock results"}
-            </Badge>
-            <Badge variant="outline">BB execution unavailable</Badge>
-          </div>
-        }
-      />
+    <section className="flex h-[calc(100dvh-7.5rem)] min-h-[32rem] flex-col gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#c9a227]">GURU AI</p>
+          <h1 className="text-xl font-semibold text-[#3d3428]">AJ assistant</h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={providers?.live_calls_enabled ? "default" : "secondary"}>
+            {providers?.live_calls_enabled ? "AI reply" : "Mock reply"}
+          </Badge>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="hidden lg:inline-flex"
+            onClick={() => setHistoryCollapsed((value) => !value)}
+          >
+            <PanelLeft className="size-4" />
+            {historyCollapsed ? "Show history" : "Hide history"}
+          </Button>
+          <Button type="button" variant="outline" size="sm" className="lg:hidden" onClick={() => setHistoryOpen(true)}>
+            <Menu className="size-4" />
+            History
+          </Button>
+          {isAdminSurface ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => setDetailsOpen(true)}>
+              Details
+            </Button>
+          ) : null}
+        </div>
+      </div>
 
       {error ? (
-        <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <p>{error}</p>
+          {retryCommand ? (
+            <Button type="button" size="sm" variant="outline" onClick={() => void submit(retryCommand)}>
+              Retry
+            </Button>
+          ) : null}
+        </div>
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,16rem)_minmax(0,1fr)_minmax(0,22rem)]">
-        <Card className="border-[#e8dcc8] bg-white">
-          <CardHeader>
-            <CardTitle className="text-base">Conversations</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <Button
-              variant="outline"
-              className="w-full"
-              onClick={() => {
-                setTurn(null);
-                setCommand("");
-              }}
-            >
+      <div className="relative flex min-h-0 flex-1 overflow-hidden rounded-3xl border border-[#e8dcc8] bg-white">
+        <aside
+          className={`${
+            historyOpen ? "absolute inset-0 z-20 flex" : "hidden"
+          } w-full flex-col border-[#e8dcc8] bg-[#fffdf8] ${historyVisibleDesktop ? "lg:static lg:flex lg:w-72 lg:border-r" : "lg:hidden"}`}
+        >
+          <div className="flex items-center justify-between border-b border-[#e8dcc8] px-3 py-3">
+            <p className="text-sm font-medium text-[#3d3428]">Conversations</p>
+            <Button type="button" variant="ghost" size="sm" className="lg:hidden" onClick={() => setHistoryOpen(false)}>
+              <X className="size-4" />
+            </Button>
+          </div>
+          <div className="space-y-2 p-3">
+            <Button variant="outline" className="w-full" onClick={startNewConversation}>
               New conversation
             </Button>
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search conversations"
+              className="h-10 w-full rounded-xl border border-[#e8dcc8] bg-white px-3 text-sm outline-none focus-visible:border-[#c9a227]"
+            />
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+            <p className="mb-2 text-xs font-medium uppercase tracking-wide text-[#6b6256]">Recent</p>
             {loading ? (
               <p className="flex items-center gap-2 text-sm text-[#6b6256]">
                 <Loader2 className="size-4 animate-spin" /> Loading
               </p>
-            ) : sessions.length ? (
+            ) : filteredSessions.length ? (
               <ul className="space-y-2">
-                {sessions.map((session) => (
+                {filteredSessions.map((session) => (
                   <li key={session.id}>
                     <button
                       type="button"
@@ -221,7 +345,10 @@ export function GuruCommandCentreWorkbench({
                           ? "border-[#c9a227] bg-[#faf3e3]"
                           : "border-[#e8dcc8] bg-white hover:bg-[#faf3e3]"
                       }`}
-                      onClick={() => void load(session.id)}
+                      onClick={() => {
+                        void load(session.id);
+                        setHistoryOpen(false);
+                      }}
                     >
                       <span className="block font-medium text-[#3d3428]">{session.title}</span>
                       <span className="block text-xs text-[#6b6256]">{formatDateTimeIST(session.updated_at)}</span>
@@ -230,169 +357,251 @@ export function GuruCommandCentreWorkbench({
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-[#6b6256]">No command history yet.</p>
+              <p className="text-sm text-[#6b6256]">No recent conversations.</p>
             )}
-            <div className="space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wide text-[#6b6256]">Suggested commands</p>
-              {suggested.map((item) => (
-                <button
-                  key={item.capability}
-                  type="button"
-                  className="w-full rounded-xl border border-[#e8dcc8] px-3 py-2 text-left text-sm text-[#3d3428] hover:bg-[#faf3e3]"
-                  onClick={() => {
-                    setCommand(item.command);
-                    void submit(item.command);
-                  }}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+          </div>
+        </aside>
 
-        <Card className="border-[#e8dcc8] bg-white">
-          <CardHeader>
-            <CardTitle className="text-base">Conversation</CardTitle>
-          </CardHeader>
-          <CardContent className="flex min-h-[28rem] flex-col gap-4">
-            <div className="flex-1 space-y-3 overflow-y-auto rounded-2xl border border-[#e8dcc8] bg-[#fffdf8] p-3">
-              {turn?.messages.length ? (
-                turn.messages.map((message) => (
-                  <div
-                    key={message.id}
-                    className={`rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap ${
-                      message.role === "user"
-                        ? "ml-8 bg-[#c9a227]/15 text-[#3d3428]"
-                        : "mr-8 border border-[#e8dcc8] bg-white text-[#3d3428]"
-                    }`}
-                  >
-                    <div className="mb-1 flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-semibold uppercase tracking-wide text-[#6b6256]">
-                        {message.role}
-                      </span>
-                      {message.mocked ? <Badge variant="secondary">Mock result</Badge> : null}
-                      {message.capability ? <Badge variant="outline">{message.capability.replaceAll("_", " ")}</Badge> : null}
-                    </div>
-                    {message.content}
-                  </div>
-                ))
-              ) : (
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div ref={listRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#fffdf8] px-4 py-4">
+            {!conversationStarted ? (
+              <div className="mx-auto flex max-w-2xl flex-col gap-4 py-10 text-center">
+                <h2 className="text-2xl font-semibold text-[#3d3428]">How can GURU help today?</h2>
                 <p className="text-sm text-[#6b6256]">
-                  Type a command or choose a suggestion. GURU reads published AJ knowledge only.
+                  Type, speak, or attach a file. Tamil, English, Tanglish, and Hindi are supported. CRM changes still wait for approval.
                 </p>
-              )}
-            </div>
-            <GuruVoiceControls
-              apiBase={apiBase}
-              disabled={submitting}
-              speakText={turn?.messages.filter((message) => message.role === "assistant").at(-1)?.content}
-              onTranscript={(text) => setCommand(text)}
-            />
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {suggested.slice(0, 4).map((item) => (
+                    <button
+                      key={item.capability}
+                      type="button"
+                      className="rounded-2xl border border-[#e8dcc8] bg-white px-4 py-3 text-left text-sm text-[#3d3428] hover:bg-[#faf3e3]"
+                      onClick={() => {
+                        setCommand(item.command);
+                        composerRef.current?.focus();
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              turn?.messages.map((message) => {
+                const related = turn.actions.find((action) => action.message_id === message.id && action.requires_approval);
+                return (
+                  <div key={message.id} className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}>
+                    <div
+                      className={`max-w-[min(42rem,92%)] rounded-3xl px-4 py-3 text-sm whitespace-pre-wrap ${
+                        message.role === "user" ? "bg-[#c9a227]/20 text-[#3d3428]" : "border border-[#e8dcc8] bg-white text-[#3d3428]"
+                      }`}
+                    >
+                      {message.role === "assistant" ? (
+                        <div className="mb-2 flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-semibold uppercase tracking-wide text-[#6b6256]">GURU</span>
+                          <Badge variant={message.mocked ? "secondary" : "default"}>{message.mocked ? "Mock reply" : "AI reply"}</Badge>
+                        </div>
+                      ) : null}
+                      {message.content}
+                      {message.role === "assistant" ? (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => void navigator.clipboard.writeText(message.content)}
+                          >
+                            <Copy className="size-3.5" />
+                            Copy
+                          </Button>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => void playGuruReply(apiBase, message.content)}>
+                            <Volume2 className="size-3.5" />
+                            Play
+                          </Button>
+                        </div>
+                      ) : null}
+                      {related && related.status === "proposed" ? (
+                        <div className="mt-3 space-y-2 rounded-2xl border border-[#e8dcc8] bg-[#faf3e3] p-3">
+                          {actionFields(related).map((row) => (
+                            <p key={row.label} className="text-sm">
+                              <span className="font-medium">{row.label}: </span>
+                              {row.value}
+                            </p>
+                          ))}
+                          {isAdminSurface ? (
+                            <div className="flex flex-wrap gap-2">
+                              <Button size="sm" onClick={() => void decide("approve")} disabled={Boolean(deciding)}>
+                                {deciding === "approve" ? <Loader2 className="size-4 animate-spin" /> : null}
+                                Confirm
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setCommand(typeof related.preview.command === "string" ? related.preview.command : "");
+                                  composerRef.current?.focus();
+                                }}
+                              >
+                                Edit
+                              </Button>
+                              <Button size="sm" variant="outline" onClick={() => void decide("cancel")} disabled={Boolean(deciding)}>
+                                Cancel
+                              </Button>
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              <p className="text-xs text-[#6b6256]">Admin approval is required before this action can continue.</p>
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setCommand(typeof related.preview.command === "string" ? related.preview.command : "");
+                                    composerRef.current?.focus();
+                                  }}
+                                >
+                                  Edit
+                                </Button>
+                                <Button size="sm" variant="outline" onClick={() => void decide("cancel")} disabled={Boolean(deciding)}>
+                                  Cancel
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            {submitting ? (
+              <p className="flex items-center gap-2 text-sm text-[#6b6256]">
+                <Loader2 className="size-4 animate-spin" /> GURU is working on a reply…
+              </p>
+            ) : null}
+          </div>
+
+          <div className="sticky bottom-0 border-t border-[#e8dcc8] bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {attachments.length ? (
+              <div className="mb-2 flex flex-wrap gap-2">
+                {attachments.map((file) => (
+                  <span key={file.name} className="flex max-w-full items-center gap-2 rounded-2xl border border-[#e8dcc8] px-3 py-2 text-xs text-[#3d3428]">
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium">{file.name}</span>
+                      <span className="block truncate text-[#6b6256]">{file.preview}</span>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() => {
+                        setAttachments((current) => current.filter((item) => item.name !== file.name));
+                        setAttachmentSummary((current) =>
+                          current
+                            .split("\n")
+                            .filter((line) => !line.startsWith(`${file.name} (`))
+                            .join("\n"),
+                        );
+                      }}
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {uploading ? <p className="mb-2 text-xs text-[#6b6256]">Uploading and reading attachment…</p> : null}
             <form
-              className="flex flex-col gap-2 sm:flex-row"
+              className="flex items-end gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 void submit();
               }}
             >
-              <Input
+              <input
+                ref={fileRef}
+                type="file"
+                className="hidden"
+                multiple
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.png,.jpg,.jpeg,.webp"
+                onChange={(event) => {
+                  void onFiles(event.target.files);
+                  event.target.value = "";
+                }}
+              />
+              <Button type="button" variant="outline" className="min-h-11 min-w-11" onClick={() => fileRef.current?.click()} aria-label="Attach file">
+                <Paperclip className="size-4" />
+              </Button>
+              <textarea
+                ref={composerRef}
                 value={command}
                 onChange={(event) => setCommand(event.target.value)}
-                placeholder="Edit the transcription or type a command"
+                placeholder="Message GURU"
                 maxLength={2000}
-                aria-label="Command input"
+                rows={1}
+                enterKeyHint="send"
+                aria-label="Message input"
+                className="max-h-36 min-h-11 min-w-0 flex-1 resize-none rounded-2xl border border-[#e8dcc8] bg-white px-3 py-2 text-sm text-[#3d3428] outline-none focus-visible:border-[#c9a227]"
+                onInput={(event) => {
+                  const target = event.currentTarget;
+                  target.style.height = "auto";
+                  target.style.height = `${Math.min(target.scrollHeight, 144)}px`;
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void submit();
+                  }
+                }}
               />
-              <Button type="submit" disabled={submitting || !command.trim()}>
+              <GuruVoiceControls
+                apiBase={apiBase}
+                disabled={submitting}
+                onTranscript={(text) => {
+                  setCommand(text);
+                  composerRef.current?.focus();
+                }}
+              />
+              <Button type="submit" className="min-h-11" disabled={submitting || (!command.trim() && !attachmentSummary)}>
                 {submitting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-                Send
+                <span className="sr-only">Send</span>
               </Button>
             </form>
-          </CardContent>
-        </Card>
-
-        <div className="space-y-4">
-          <Card className="border-[#e8dcc8] bg-white">
-            <CardHeader>
-              <CardTitle className="text-base">Proposed action</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              {latestAction ? (
-                <>
-                  <div className="flex flex-wrap gap-2">
-                    <Badge>{latestAction.title}</Badge>
-                    <Badge variant="outline">{latestAction.status}</Badge>
-                    <Badge variant="secondary">{latestAction.risk.replaceAll("_", " ")}</Badge>
-                  </div>
-                  <pre className="max-h-56 overflow-auto rounded-xl bg-[#faf3e3] p-3 text-xs text-[#3d3428]">
-                    {previewText(latestAction.preview)}
-                  </pre>
-                  {pendingAction ? (
-                    <div className="flex flex-wrap gap-2">
-                      <Button onClick={() => void decide("approve")} disabled={Boolean(deciding)}>
-                        {deciding === "approve" ? <Loader2 className="size-4 animate-spin" /> : null}
-                        Approve
-                      </Button>
-                      <Button variant="destructive" onClick={() => void decide("reject")} disabled={Boolean(deciding)}>
-                        Reject
-                      </Button>
-                      <Button variant="outline" onClick={() => void decide("cancel")} disabled={Boolean(deciding)}>
-                        Cancel
-                      </Button>
-                    </div>
-                  ) : (
-                    <p className="text-sm text-[#6b6256]">No action is waiting for approval.</p>
-                  )}
-                </>
-              ) : (
-                <p className="text-sm text-[#6b6256]">Proposed actions appear here after a command.</p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="border-[#e8dcc8] bg-white">
-            <CardHeader>
-              <CardTitle className="text-base">Execution status</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm text-[#3d3428]">
-              {latestExecution ? (
-                <>
-                  <div className="flex flex-wrap gap-2">
-                    <Badge variant="outline">{latestExecution.status}</Badge>
-                    {latestExecution.mocked ? <Badge variant="secondary">Mock result</Badge> : null}
-                  </div>
-                  <p>Live CRM writes: {latestExecution.live_writes ? "on" : "off"}</p>
-                  <p>Outbound communication: {latestExecution.outbound_communication ? "on" : "off"}</p>
-                  <p>n8n workflow triggered: {latestExecution.workflow_triggered ? "yes" : "no"}</p>
-                  <pre className="max-h-40 overflow-auto rounded-xl bg-[#faf3e3] p-3 text-xs">
-                    {previewText(latestExecution.result)}
-                  </pre>
-                </>
-              ) : (
-                <p className="text-[#6b6256]">No execution has been recorded for this conversation.</p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="border-[#e8dcc8] bg-white">
-            <CardHeader>
-              <CardTitle className="text-base">Safeguards</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2 text-sm text-[#3d3428]">
-              <p>Knowledge source: {knowledgeSource}</p>
-              <p>OpenAI configured: {providers?.openai_configured ? "yes" : "no"}</p>
-              <p>Grok configured: {providers?.grok_configured ? "yes" : "no"}</p>
-              <p>Gemini configured: {providers?.gemini_configured ? "yes" : "no"}</p>
-              <p>Configured AI providers: {providers?.configured_providers?.length ? providers.configured_providers.join(", ") : "none"}</p>
-              <p>Default provider: {providers?.default_provider ?? "mock"}</p>
-              <p>Provider calls: {providers?.live_calls_enabled ? "enabled" : "disabled"}</p>
-              <p>Gateway: {gateway ? `${gateway.enabled ? "enabled" : "disabled"} · ${gateway.mode}` : "loading"}</p>
-              <p>Gateway live writes: {gateway?.live_writes ? "on" : "off"}</p>
-              <p>Gateway outbound automation: {gateway?.outbound_automation ? "on" : "off"}</p>
-            </CardContent>
-          </Card>
+          </div>
         </div>
       </div>
+
+      {isAdminSurface && detailsOpen ? (
+        <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={() => setDetailsOpen(false)}>
+          <aside className="h-full w-full max-w-md overflow-y-auto bg-white p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-[#3d3428]">Administrator details</h2>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setDetailsOpen(false)}>
+                Close
+              </Button>
+            </div>
+            <div className="space-y-2 text-sm text-[#3d3428]">
+              <p>Knowledge source: {knowledgeSource}</p>
+              <p>Default provider: {providers?.default_provider ?? "mock"}</p>
+              <p>Configured AI providers: {providers?.configured_providers?.join(", ") || "none"}</p>
+              <p>Provider calls: {providers?.live_calls_enabled ? "enabled" : "disabled"}</p>
+              <p>Gateway: {gateway ? `${gateway.enabled ? "enabled" : "disabled"} · ${gateway.mode}` : "unavailable"}</p>
+              <p>Live CRM writes: {gateway?.live_writes ? "on" : "off"}</p>
+              <p>Outbound automation: {gateway?.outbound_automation ? "on" : "off"}</p>
+              <pre className="max-h-80 overflow-auto rounded-xl bg-[#faf3e3] p-3 text-xs">
+                {JSON.stringify(
+                  {
+                    actions: turn?.actions ?? [],
+                    executions: turn?.executions ?? [],
+                  },
+                  null,
+                  2,
+                )}
+              </pre>
+            </div>
+          </aside>
+        </div>
+      ) : null}
     </section>
   );
 }
