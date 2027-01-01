@@ -494,7 +494,7 @@ export function GuruCommandCentreWorkbench({
             ) : null}
           </div>
 
-          <div className="sticky bottom-0 border-t border-[#e8dcc8] bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className="sticky bottom-0 min-w-0 overflow-x-hidden border-t border-[#e8dcc8] bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {attachments.length ? (
               <div className="mb-2 flex flex-wrap gap-2">
                 {attachments.map((file) => (
@@ -524,63 +524,82 @@ export function GuruCommandCentreWorkbench({
             ) : null}
             {uploading ? <p className="mb-2 text-xs text-[#6b6256]">Uploading and reading attachment…</p> : null}
             {transcriptNote ? <p className="mb-2 text-xs text-[#6b6256]">{transcriptNote} You can edit the text before sending.</p> : null}
-            <form
-              className="flex items-end gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void submit();
+            <GuruVoiceControls
+              apiBase={apiBase}
+              disabled={submitting}
+              onTranscript={(text, meta) => {
+                setCommand(text);
+                setTranscriptNote(meta?.sourceLabel ?? (meta?.fallback ? "Browser fallback transcript" : "AI transcription"));
+                composerRef.current?.focus();
               }}
             >
-              <input
-                ref={fileRef}
-                type="file"
-                className="hidden"
-                multiple
-                accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.png,.jpg,.jpeg,.webp"
-                onChange={(event) => {
-                  void onFiles(event.target.files);
-                  event.target.value = "";
-                }}
-              />
-              <Button type="button" variant="outline" className="min-h-11 min-w-11" onClick={() => fileRef.current?.click()} aria-label="Attach file">
-                <Paperclip className="size-4" />
-              </Button>
-              <textarea
-                ref={composerRef}
-                value={command}
-                onChange={(event) => setCommand(event.target.value)}
-                placeholder="Message GURU"
-                maxLength={2000}
-                rows={1}
-                enterKeyHint="send"
-                aria-label="Message input"
-                className="max-h-36 min-h-11 min-w-0 flex-1 resize-none rounded-2xl border border-[#e8dcc8] bg-white px-3 py-2 text-sm text-[#3d3428] outline-none focus-visible:border-[#c9a227]"
-                onInput={(event) => {
-                  const target = event.currentTarget;
-                  target.style.height = "auto";
-                  target.style.height = `${Math.min(target.scrollHeight, 144)}px`;
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
+              {({ micButton, recordingPanel, status }) => (
+                <form
+                  className="flex min-w-0 flex-col gap-2"
+                  data-guru-composer=""
+                  onSubmit={(event) => {
                     event.preventDefault();
                     void submit();
-                  }
-                }}
-              />
-              <GuruVoiceControls
-                apiBase={apiBase}
-                disabled={submitting}
-                onTranscript={(text, meta) => {
-                  setCommand(text);
-                  setTranscriptNote(meta?.sourceLabel ?? (meta?.fallback ? "Browser fallback transcript" : "AI transcription"));
-                  composerRef.current?.focus();
-                }}
-              />
-              <Button type="submit" className="min-h-11" disabled={submitting || (!command.trim() && !attachmentSummary)}>
-                {submitting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
-                <span className="sr-only">Send</span>
-              </Button>
-            </form>
+                  }}
+                >
+                  {recordingPanel}
+                  <div className="flex min-w-0 flex-wrap items-end gap-2 sm:flex-nowrap" data-guru-composer-row="">
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      className="hidden"
+                      multiple
+                      accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.png,.jpg,.jpeg,.webp"
+                      onChange={(event) => {
+                        void onFiles(event.target.files);
+                        event.target.value = "";
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="min-h-11 min-w-11 shrink-0"
+                      onClick={() => fileRef.current?.click()}
+                      aria-label="Attach file"
+                    >
+                      <Paperclip className="size-4" />
+                    </Button>
+                    <textarea
+                      ref={composerRef}
+                      value={command}
+                      onChange={(event) => setCommand(event.target.value)}
+                      placeholder="Message GURU"
+                      maxLength={2000}
+                      rows={1}
+                      enterKeyHint="send"
+                      aria-label="Message input"
+                      className="max-h-36 min-h-11 min-w-0 flex-1 resize-none rounded-2xl border border-[#e8dcc8] bg-white px-3 py-2 text-sm text-[#3d3428] outline-none focus-visible:border-[#c9a227]"
+                      onInput={(event) => {
+                        const target = event.currentTarget;
+                        target.style.height = "auto";
+                        target.style.height = `${Math.min(target.scrollHeight, 144)}px`;
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault();
+                          void submit();
+                        }
+                      }}
+                    />
+                    {micButton ? <div className="max-sm:order-last max-sm:flex max-sm:w-full sm:contents">{micButton}</div> : null}
+                    <Button
+                      type="submit"
+                      className="min-h-11 min-w-11 shrink-0"
+                      disabled={submitting || (!command.trim() && !attachmentSummary)}
+                    >
+                      {submitting ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
+                      <span className="sr-only">Send</span>
+                    </Button>
+                  </div>
+                  {status}
+                </form>
+              )}
+            </GuruVoiceControls>
           </div>
         </div>
       </div>

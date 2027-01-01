@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Mic, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,10 +50,19 @@ function formatTimer(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
+export type GuruVoiceComposerParts = {
+  recording: boolean;
+  busy: boolean;
+  micButton: ReactNode;
+  recordingPanel: ReactNode;
+  status: ReactNode;
+};
+
 export function GuruVoiceControls(props: {
   apiBase: string;
   disabled?: boolean;
   onTranscript: (text: string, meta?: { fallback?: boolean; sourceLabel?: string }) => void;
+  children: (parts: GuruVoiceComposerParts) => ReactNode;
 }) {
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -361,55 +370,68 @@ export function GuruVoiceControls(props: {
     setSeconds(0);
   }
 
-  return (
-    <div className="contents">
-      {recording ? (
-        <div className="mb-2 w-full rounded-2xl border border-[#e8dcc8] bg-[#fffdf8] px-3 py-2">
-          <div className="flex items-center justify-between gap-2 text-xs text-[#6b6256]">
-            <span>Recording {formatTimer(seconds)}</span>
-            <span>Tamil, English, Tanglish, Hindi</span>
-          </div>
-          <div className="mt-2 flex h-10 items-end gap-1" aria-hidden="true">
-            {levels.map((level, index) => (
-              <span key={index} className="w-1.5 rounded-full bg-[#c9a227]" style={{ height: `${level}px` }} />
-            ))}
-          </div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Button type="button" size="sm" onClick={() => void finishRecording()} disabled={busy}>
-              Finish
-            </Button>
-            <Button type="button" size="sm" variant="outline" onClick={cancelRecording} disabled={busy}>
-              Discard
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <Button
-          type="button"
-          className="min-h-11 min-w-11 rounded-full"
-          variant="outline"
-          disabled={props.disabled || busy}
-          onClick={() => void startRecording()}
-          aria-label="Start recording"
-        >
-          {busy ? <Square className="size-4" /> : <Mic className="size-4" />}
+  const recordingPanel = recording ? (
+    <div
+      className="w-full min-w-0 rounded-2xl border border-[#e8dcc8] bg-[#fffdf8] px-3 py-2"
+      data-guru-recording-panel=""
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-[#6b6256]">
+        <span className="font-medium text-[#3d3428]">Recording {formatTimer(seconds)}</span>
+        <span>Tamil, English, Tanglish, Hindi</span>
+      </div>
+      <div className="mt-2 flex h-10 min-w-0 items-end gap-0.5 overflow-hidden sm:gap-1" aria-hidden="true">
+        {levels.map((level, index) => (
+          <span
+            key={index}
+            className="min-w-0 flex-1 rounded-full bg-[#c9a227]"
+            style={{ height: `${level}px`, maxWidth: "0.375rem" }}
+          />
+        ))}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button type="button" size="sm" onClick={() => void finishRecording()} disabled={busy}>
+          Finish
         </Button>
-      )}
+        <Button type="button" size="sm" variant="outline" onClick={cancelRecording} disabled={busy}>
+          Discard
+        </Button>
+      </div>
+    </div>
+  ) : null;
+
+  const micButton = recording ? null : (
+    <Button
+      type="button"
+      className="min-h-11 min-w-11 shrink-0 rounded-full"
+      variant="outline"
+      disabled={props.disabled || busy}
+      onClick={() => void startRecording()}
+      aria-label="Start recording"
+    >
+      {busy ? <Square className="size-4" /> : <Mic className="size-4" />}
+    </Button>
+  );
+
+  const status = (
+    <div className="flex min-w-0 flex-col gap-1" data-guru-voice-status="">
       {!recording ? (
-        <label className="flex w-full items-center gap-2 text-xs text-[#6b6256]">
+        <label className="flex min-w-0 items-start gap-2 text-xs text-[#6b6256]">
           <input
             type="checkbox"
+            className="mt-0.5 shrink-0"
             checked={useBrowserFallback}
             onChange={(event) => setUseBrowserFallback(event.target.checked)}
           />
-          Use labelled browser fallback (device language)
+          <span className="min-w-0 break-words">Use labelled browser fallback (device language)</span>
         </label>
       ) : null}
-      {busy && !recording ? <p className="w-full text-xs text-[#6b6256]">Transcribing the recording…</p> : null}
-      {fallbackNote ? <p className="w-full text-xs text-[#6b6256]">{fallbackNote}</p> : null}
-      {error ? <p className="w-full text-xs text-red-700">{error}</p> : null}
+      {busy && !recording ? <p className="text-xs text-[#6b6256]">Transcribing the recording…</p> : null}
+      {fallbackNote ? <p className="break-words text-xs text-[#6b6256]">{fallbackNote}</p> : null}
+      {error ? <p className="break-words text-xs text-red-700">{error}</p> : null}
     </div>
   );
+
+  return props.children({ recording, busy, micButton, recordingPanel, status });
 }
 
 export async function playGuruReply(apiBase: string, text: string): Promise<void> {
