@@ -190,20 +190,36 @@ export function getCapability(id: string): GuruCapabilityDefinition | null {
   return GURU_CAPABILITY_REGISTRY.find((item) => item.id === id) ?? null;
 }
 
-export function classifyCommand(command: string): GuruCapabilityDefinition {
+export function matchedCapability(command: string): GuruCapabilityDefinition | null {
   const text = command.trim().toLowerCase();
   for (const entry of KEYWORDS) {
     if (entry.terms.some((term) => text.includes(term))) {
       return getCapability(entry.id)!;
     }
   }
-  return getCapability("crm_lead_analysis")!;
+  return null;
 }
 
-export function suggestedCommands() {
-  return GURU_CAPABILITY_REGISTRY.map((item) => ({
+export function classifyCommand(command: string): GuruCapabilityDefinition {
+  return matchedCapability(command) ?? getCapability("crm_lead_analysis")!;
+}
+
+export function isConversationalCommand(command: string): boolean {
+  return matchedCapability(command) == null;
+}
+
+function commandCards(items: GuruCapabilityDefinition[]) {
+  return items.map((item) => ({
     capability: item.id,
     label: item.label,
     command: item.suggestedCommand,
   }));
+}
+
+export function suggestedCommands() {
+  return commandCards(GURU_CAPABILITY_REGISTRY.slice(0, 4));
+}
+
+export function capabilityCommands() {
+  return commandCards(GURU_CAPABILITY_REGISTRY);
 }

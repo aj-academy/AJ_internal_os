@@ -11,6 +11,8 @@ export type VoiceTranscript = {
   mocked: boolean;
   provider: string;
   language_hint: string | null;
+  error?: string | null;
+  code?: "silent_audio" | "no_speech" | "transcription_failed" | "live_disabled" | null;
 };
 
 export type VoiceSpeech = {
@@ -100,11 +102,43 @@ export async function transcribeVoice(input: {
   if (browserTranscript) {
     return { text: browserTranscript, mocked: true, provider: "browser", language_hint: languageHint };
   }
+  if (audio && audio.length < 800) {
+    return {
+      text: "",
+      mocked: true,
+      provider: "mock",
+      language_hint: languageHint,
+      error: "The recording was silent. Speak closer to the microphone, then try again.",
+      code: "silent_audio",
+    };
+  }
+  if (audio && !status.live_calls_enabled) {
+    return {
+      text: "",
+      mocked: true,
+      provider: "mock",
+      language_hint: languageHint,
+      error: "Browser speech recognition did not capture text, and live transcription is currently disabled.",
+      code: "live_disabled",
+    };
+  }
+  if (audio) {
+    return {
+      text: "",
+      mocked: true,
+      provider: "mock",
+      language_hint: languageHint,
+      error: "Transcription failed. The assigned model is not verified for audio, or the provider did not return text.",
+      code: "transcription_failed",
+    };
+  }
   return {
     text: "",
     mocked: true,
     provider: "mock",
     language_hint: languageHint,
+    error: "No speech was recognised. You can type or edit the message.",
+    code: "no_speech",
   };
 }
 

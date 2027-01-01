@@ -58,6 +58,7 @@ export async function POST(request: Request) {
       brand: payload.brand,
       actorId: session.user.id,
       actorRole: session.profile.role || "employee",
+      attachmentSummary: payload.attachment_summary,
     });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
     return NextResponse.json({ ...commandCentreBootstrap(), turn: result.turn });
