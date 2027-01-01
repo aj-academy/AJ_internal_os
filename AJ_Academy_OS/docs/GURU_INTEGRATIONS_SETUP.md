@@ -19,9 +19,11 @@ Admin page for provider flags, encrypted configuration, and connection tests. n8
 
 ## Behaviour
 
-- Providers: n8n, Meta Lead Ads, WhatsApp, Email, Website leads, and AI providers.
-- Cards show Configure / Edit Configuration, Save Configuration, Test Connection, and Disconnect.
-- AI providers include Gemini, OpenAI, Grok/xAI, Groq, OpenRouter, Anthropic, DeepSeek, Mistral, NVIDIA NIM, and a custom OpenAI-compatible endpoint. One paid provider is enough.
+- Providers: n8n, Meta Lead Ads, WhatsApp, Email, Website leads, and AI providers. LinkedIn and Social Media appear as Planned cards only.
+- The dashboard shows compact cards with search and filters. Connect or Manage opens a drawer. Configuration forms are not shown on the cards.
+- AI providers include Gemini, OpenAI, Grok/xAI, Groq, OpenRouter, Anthropic, DeepSeek, Mistral, NVIDIA NIM, and a custom OpenAI-compatible endpoint. One paid provider is enough. Only the selected provider form is shown.
+- Advanced Settings hold model assignments, verification, limits, gateway status, and test mode. Activity History is a separate section.
+- Save Configuration, Test Connection, and Disconnect remain available inside each drawer. Super Admin only can change credentials.
 - After an API key is saved, Super Admin can fetch the provider's actual model list. Model IDs are not hardcoded.
 - Connection tests report API key validity and model-list retrieval separately from text or audio generation. Billable generation tests require confirmation.
 - Connection tests call the provider with a read-only or health request unless Super Admin confirms a generation test. They do not send messages, import leads, write CRM rows, or trigger n8n workflows.

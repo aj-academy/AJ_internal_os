@@ -240,6 +240,7 @@ GURU AI integration settings (AJ-only, additive)
   Providers seed disabled, test mode on, not connected. Re-running preserves existing provider flags and connection history.
   Run after schema.sql. Confirm a recoverable backup before applying to the live AJ project.
   App: Admin → Administration → Integrations (`/admin/integrations`)
+  The page is a card dashboard with configuration drawers. This UI needs no extra SQL.
   Setup: AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md
   Verification: AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md
 
