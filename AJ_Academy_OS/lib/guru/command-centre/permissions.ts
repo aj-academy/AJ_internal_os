@@ -20,6 +20,10 @@ export function isAdminRole(role: string): boolean {
   return normalized === "admin" || normalized === "super_admin";
 }
 
+export function isSuperAdminRole(role: string | null | undefined): boolean {
+  return (role || "").trim().toLowerCase() === "super_admin";
+}
+
 export function canUseCapability(role: string, capability: GuruCommandCapability): boolean {
   if (isAdminRole(role)) return true;
   if (role.trim().toLowerCase() === "employee" || role.trim().toLowerCase() === "mentor") {

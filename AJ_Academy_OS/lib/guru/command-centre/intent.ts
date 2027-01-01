@@ -3,50 +3,25 @@ import { completeGuruPrompt } from "@/lib/guru/command-centre/providers";
 import { resolveRelativeDate } from "@/lib/guru/command-centre/dates";
 import { findDirectoryMatches, readCrmDirectory } from "@/lib/guru/command-centre/directory";
 import { isBirthmarkBrahmaRequest } from "@/lib/guru/command-centre/isolation";
-import { classifyCommand, getCapability } from "@/lib/guru/command-centre/registry";
+import { getCapability } from "@/lib/guru/command-centre/registry";
 import { canUseCapability } from "@/lib/guru/command-centre/permissions";
 import type { GuruCrmActor } from "@/lib/guru/command-centre/actor";
+import { extractFields, extractPhone, isValidPhone, likelyBareName } from "@/lib/guru/command-centre/fields";
+import { classifySemantically } from "@/lib/guru/command-centre/semanticIntent";
+import { GURU_INTENT_INSTRUCTIONS } from "@/lib/guru/command-centre/masterInstructions";
+import { GURU_INTENT_JSON_SCHEMA, parseStructuredIntent } from "@/lib/guru/command-centre/intentSchema";
+import { vocabularyDigest } from "@/lib/guru/command-centre/vocabulary";
+import { detectLanguages, preferredReplyLanguage } from "@/lib/guru/command-centre/language";
 
-const PHONE = /(?:\+91[\s-]?)?[6-9]\d{9}/;
+export { extractPhone, isValidPhone };
 
 export type IntentContext = {
   actor?: GuruCrmActor | null;
   pending?: GuruIntentResult | null;
+  history?: string;
+  userId?: string;
+  actorRole?: string;
 };
-
-export function extractPhone(command: string): string | null {
-  const match = command.replace(/\s+/g, "").match(PHONE);
-  return match ? match[0] : null;
-}
-
-export function isValidPhone(value: string | undefined): boolean {
-  if (!value) return false;
-  return PHONE.test(value.replace(/\s+/g, ""));
-}
-
-function extractName(command: string): string | null {
-  const match = command.match(/\b(?:for|named|to)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/);
-  if (match) return match[1];
-  const tamil = command.match(/(?:க்கு|பெயர்|peyar|peru)\s*([A-Za-z][A-Za-z\s]{1,40})/i);
-  if (tamil) return tamil[1].trim();
-  const tanglish = command.match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:ku|க்கு)\b/);
-  return tanglish ? tanglish[1] : null;
-}
-
-function extractCollege(command: string): string | null {
-  const match = command.match(/(?:college|கல்லூரி|campus)\s+(?:visit\s+)?(?:at\s+|in\s+)?([A-Za-z][A-Za-z0-9\s]{1,60})/i);
-  if (match) return match[1].trim();
-  const named = command.match(/([A-Za-z][A-Za-z0-9\s]{1,40})\s+College/i);
-  return named ? `${named[1].trim()} College` : null;
-}
-
-function likelyBareName(command: string): string | null {
-  const trimmed = command.trim();
-  if (!trimmed || extractPhone(trimmed)) return null;
-  if (/^(yes|no|ok|okay|haan|illa|சரி|இல்லை)$/i.test(trimmed)) return null;
-  if (/^[A-Za-z][A-Za-z\s]{1,40}$/.test(trimmed) && trimmed.split(/\s+/).length <= 3) return trimmed;
-  return null;
-}
 
 export function requiredFieldsFor(action: GuruCommandCapability): string[] {
   if (action === "lead_create") return ["name", "phone"];
@@ -144,40 +119,12 @@ export function validateIntentPayload(payload: Record<string, unknown>): GuruInt
   };
 }
 
-function collectFields(command: string, action: GuruCommandCapability, pending?: GuruIntentFields): GuruIntentFields {
-  const fields: GuruIntentFields = { ...(pending ?? {}) };
-  const name = extractName(command) || (pending && !fields.name ? likelyBareName(command) : null);
-  const phone = extractPhone(command);
-  const college = extractCollege(command);
-  if (name) fields.name = name;
-  if (phone) fields.phone = phone;
-  if (college) fields.college_name = college;
-  if (name || phone) {
-    fields.query = name || phone || fields.query;
-    fields.lead = name || phone || fields.lead;
-  } else if (action === "lead_search" && command.trim() && !pending) {
-    fields.query = command.trim();
-  } else if ((action === "lead_search" || action === "follow_up_reminder" || action === "counselling_update") && pending) {
-    const bare = likelyBareName(command) || extractPhone(command);
-    if (bare) {
-      fields.query = fields.query || bare;
-      fields.lead = fields.lead || bare;
-    }
-  }
-  if (action === "task_assign" && /task|பணி/i.test(command)) fields.task = command.trim();
-  if (action === "task_assign" && pending && !fields.task && command.trim()) fields.task = command.trim();
-  if (action === "college_visit_record" && !fields.college_name && pending && /college|கல்லூரி|campus/i.test(command)) {
-    fields.college_name = command.trim();
-  }
-  return fields;
-}
-
 function isFollowUpFill(command: string, pending: GuruIntentResult): boolean {
   if (!pending.missing_fields.length && pending.records.length <= 1) return false;
-  const classified = classifyCommand(command);
-  if (classified.id === pending.action) return true;
-  if (classified.id !== "crm_lead_analysis") return false;
-  return true;
+  const classified = classifySemantically(command, pending.action);
+  if (classified.action === pending.action) return true;
+  if (classified.kind === "conversation") return true;
+  return classified.correction;
 }
 
 function clarificationFor(intent: Omit<GuruIntentResult, "clarification">, role: string): string | null {
@@ -191,11 +138,25 @@ function clarificationFor(intent: Omit<GuruIntentResult, "clarification">, role:
   return null;
 }
 
-async function heuristicIntent(command: string, role: string, context?: IntentContext): Promise<GuruIntentResult> {
-  const pending = context?.pending && isFollowUpFill(command, context.pending) ? context.pending : null;
-  const capability = pending ? getCapability(pending.action) ?? classifyCommand(command) : classifyCommand(command);
+async function resolveIntent(
+  command: string,
+  role: string,
+  action: GuruCommandCapability,
+  context: IntentContext | undefined,
+  extras?: Partial<GuruIntentResult>,
+): Promise<GuruIntentResult> {
+  const pending = context?.pending ?? null;
+  const capability = getCapability(action) ?? getCapability("crm_lead_analysis")!;
   const directory = await readCrmDirectory(context?.actor);
-  const fields = collectFields(command, capability.id, pending?.fields);
+  const fields = extractFields(command, pending?.fields);
+  if (!fields.name && pending && likelyBareName(command)) {
+    fields.name = likelyBareName(command) ?? fields.name;
+    fields.lead = fields.lead || fields.name;
+    fields.query = fields.query || fields.name;
+  }
+  if (action === "lead_search" && !fields.query) fields.query = command.trim();
+  if (action === "task_assign" && !fields.task) fields.task = command.trim();
+  if (action === "college_visit_record" && !fields.college_name && pending) fields.college_name = command.trim();
   const query = fields.query || fields.lead || fields.name || fields.phone || "";
   const matches = query ? findDirectoryMatches(directory, query) : pending?.records ?? [];
   const missing = missingFieldsFor(capability.id, fields);
@@ -211,49 +172,72 @@ async function heuristicIntent(command: string, role: string, context?: IntentCo
     crm_api: capability.crmApis[0] ?? null,
     n8n_workflow: capability.n8nWorkflows[0] ?? null,
     invented_details: false,
+    goal: extras?.goal,
+    languages: extras?.languages ?? detectLanguages(command),
+    preferred_language: extras?.preferred_language ?? preferredReplyLanguage(command),
+    execution_requested: extras?.execution_requested,
+    actions: extras?.actions,
   };
-  return { ...draft, clarification: clarificationFor(draft, role) };
+  return { ...draft, clarification: extras?.clarification ?? clarificationFor(draft, role) };
 }
 
 export async function detectIntent(command: string, role: string, context?: IntentContext): Promise<GuruIntentResult> {
-  const fallback = await heuristicIntent(command, role, context);
-  if (context?.pending && isFollowUpFill(command, context.pending)) return fallback;
+  const pending = context?.pending && isFollowUpFill(command, context.pending) ? context.pending : null;
+  const semantic = classifySemantically(command, pending?.action);
+  const fallbackAction = pending?.action ?? semantic.action ?? "crm_lead_analysis";
+  const fallback = await resolveIntent(command, role, fallbackAction, { ...context, pending }, {
+    languages: semantic.languages,
+    execution_requested: semantic.execution_requested,
+  });
+
   const prompt = [
-    "Return only JSON with keys: action, company, missing_fields, clarification.",
+    GURU_INTENT_INSTRUCTIONS,
     `Allowed actions: ${GURU_COMMAND_CAPABILITIES.join(", ")}`,
     "company must be aj or bb.",
     "Do not invent names, phones, or addresses.",
     "Do not include URLs or SQL.",
-    context?.pending ? `Pending intent: ${JSON.stringify({ action: context.pending.action, missing_fields: context.pending.missing_fields, fields: context.pending.fields })}` : "",
+    `Vocabulary:\n${vocabularyDigest()}`,
+    context?.history ? `Recent conversation:\n${context.history}` : "",
+    pending ? `Pending intent: ${JSON.stringify({ action: pending.action, missing_fields: pending.missing_fields, fields: pending.fields })}` : "",
     `Command: ${command}`,
   ]
     .filter(Boolean)
     .join("\n");
-  const completion = await completeGuruPrompt(prompt, JSON.stringify({ action: fallback.action, company: fallback.company }), true);
+
+  const completion = await completeGuruPrompt(prompt, JSON.stringify({ kind: semantic.kind, action: fallback.action, company: fallback.company }), true, context?.userId ?? "system", {
+    jsonSchema: GURU_INTENT_JSON_SCHEMA,
+    system: GURU_INTENT_INSTRUCTIONS,
+    actorRole: context?.actorRole ?? role,
+  });
   if (completion.mocked) return fallback;
   const parsed = parseJsonIntent(completion.text);
-  if (!parsed) return fallback;
-  const validated = validateIntentPayload(parsed);
+  const structured = parsed ? parseStructuredIntent({ ...parsed, amounts: parsed.amounts ?? [], actions: parsed.actions ?? [], people: parsed.people ?? [], organizations: parsed.organizations ?? [], missing_fields: parsed.missing_fields ?? [], crm_references: parsed.crm_references ?? [], languages: parsed.languages ?? [], requires_approval: parsed.requires_approval ?? true, execution_requested: parsed.execution_requested ?? true, goal: parsed.goal ?? command }) : null;
+  if (!structured || structured.kind === "conversation" || !structured.action) return fallback;
+  const validated = validateIntentPayload({
+    action: structured.action,
+    company: structured.company ?? "aj",
+    missing_fields: structured.missing_fields,
+    clarification: structured.clarification,
+  });
   if (!validated) return fallback;
   if (!canUseCapability(role, validated.action)) {
     return { ...fallback, clarification: "This role cannot run that workflow." };
   }
-  const capability = getCapability(validated.action);
-  const fields = collectFields(command, validated.action, fallback.fields);
-  const missing = missingFieldsFor(validated.action, fields);
-  const merged: GuruIntentResult = {
-    ...fallback,
-    action: validated.action,
-    company: validated.company,
-    fields,
-    required_fields: requiredFieldsFor(validated.action),
-    missing_fields: missing,
-    clarification: validated.clarification ?? fallback.clarification,
-    requires_approval: capability?.requiresApproval ?? fallback.requires_approval,
-    crm_api: capability?.crmApis[0] ?? fallback.crm_api,
-    n8n_workflow: capability?.n8nWorkflows[0] ?? fallback.n8n_workflow,
-  };
-  return { ...merged, clarification: clarificationFor(merged, role) ?? merged.clarification };
+  const merged = await resolveIntent(command, role, validated.action, { ...context, pending }, {
+    goal: structured.goal,
+    languages: structured.languages,
+    preferred_language: structured.preferred_language ?? preferredReplyLanguage(command),
+    execution_requested: structured.execution_requested,
+    actions: structured.actions,
+    clarification: structured.clarification ?? undefined,
+  });
+  if (structured.contacts?.name && !merged.fields.name) merged.fields.name = structured.contacts.name;
+  if (structured.contacts?.phone && isValidPhone(structured.contacts.phone) && !merged.fields.phone) {
+    merged.fields.phone = structured.contacts.phone.replace(/\s+/g, "");
+  }
+  merged.missing_fields = missingFieldsFor(merged.action, merged.fields);
+  merged.clarification = clarificationFor(merged, role) ?? merged.clarification;
+  return merged;
 }
 
 export function intentFromPreview(preview: Record<string, unknown> | null | undefined): GuruIntentResult | null {

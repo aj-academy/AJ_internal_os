@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   const session = await requireActiveAdminApi();
-  if (session.response || !session.user) return session.response!;
+  if (session.response || !session.user || !session.profile) return session.response!;
   await hydrateIntegrationRuntimeSecrets();
 
   let body: unknown;
@@ -31,7 +31,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
     return NextResponse.json({
-      ...commandCentreBootstrap(),
+      ...commandCentreBootstrap(session.profile.role),
       turn: result.turn,
     });
   } catch (error) {

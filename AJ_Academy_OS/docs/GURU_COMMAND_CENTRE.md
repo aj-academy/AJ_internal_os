@@ -22,13 +22,13 @@ The script is additive and AJ-only (`brand = 'aj'`). RLS allows **active** `admi
 
 ## Behaviour
 
-- Conversational chat for admins and employees: typed messages, click-to-record voice, and file attachments. Click the microphone to start, then Finish or Discard. The transcript is editable and is sent only after Send. Tamil, English, Tanglish, Hindi, and mixed sentences are accepted. Browser speech recognition is used first; server-side transcription runs only when live provider calls are approved and the assigned transcription model is verified for audio.
-- Structured intent detection maps the request to a registered workflow. Missing names, phones, or dates trigger a clarification. GURU does not invent contact details.
+- Conversational chat for admins and employees: typed messages, click-to-record voice, and file attachments. Click the microphone to start, then Finish or Discard. The original recording is sent for AI transcription when the Super Admin live AI pilot is approved. The transcript is editable and is sent only after Send. Tamil, English, Tanglish, Hindi, and mixed sentences are accepted. Browser speech recognition is an explicitly labelled fallback and is never presented as a Gemini transcript.
+- Intent understanding uses the GURU master instructions and validated structured output when live AI is approved. Offline fallback uses the multilingual vocabulary and example library rather than keyword-first routing. Missing names, phones, or dates trigger a clarification. GURU does not invent contact details.
 - Capabilities include lead create/search, college visits, counselling updates, follow-up reminders, task assignment, reports, WhatsApp/email drafts, proposals, and registered n8n workflow requests.
 - Employees use `/employee/guru` with their own conversation history and assigned CRM records only. They cannot approve consequential actions. Admins continue to use `/admin/guru/command-center`.
 - Follow-up replies keep the pending intent and missing fields across Tamil, English, and Tanglish. Approval stays blocked until required fields are validated on the server.
 - n8n workflows run only after a successful atomic admin approval. Reject, cancel, duplicate, and conflicting decisions never trigger a workflow.
-- OpenAI, Grok, and Gemini adapters are server-side. The selected default provider is used only when that provider is enabled, connected, and `GURU_LIVE_PROVIDER_CALLS=true`. Mock stays mock. A disconnected default is never silently replaced by another paid provider.
+- OpenAI, Grok, and Gemini adapters are server-side. Live conversation and transcription run only for Super Admin sessions when the selected provider is enabled and connected, Super Admin has enabled the live AI pilot, and `GURU_LIVE_PROVIDER_CALLS=true`. Admin and employee sessions stay mocked during the pilot. A disconnected default is never silently replaced by another paid provider. Live CRM writes stay off during the pilot.
 - Human approval is required before external communication, CRM modification, or workflow execution.
 - After approval, live CRM writes and outbound n8n calls stay off unless later flags are enabled. Duplicate workflow execution is ignored.
 - Birthmark Brahma commands fail closed. BB execution remains unavailable until its separate gateway exists. The existing AJ/BB CRM switcher is unchanged.
@@ -44,7 +44,9 @@ Keep these server-only if you later enable providers:
 - `GROK_API_KEY` or `XAI_API_KEY` / `GROK_MODEL`
 - `GURU_LIVE_PROVIDER_CALLS=true` only after credentials are configured and live provider calls are approved
 
-Do not put provider keys in browser code. Do not set `GURU_LIVE_PROVIDER_CALLS` for this release candidate.
+Do not put provider keys in browser code. Do not set `GURU_LIVE_PROVIDER_CALLS` or enable the Super Admin live AI pilot until the multilingual pilot is reviewed and approved.
+
+Multilingual release notes: [GURU_MULTILINGUAL_RELEASE.md](./GURU_MULTILINGUAL_RELEASE.md).
 
 ## Verification
 

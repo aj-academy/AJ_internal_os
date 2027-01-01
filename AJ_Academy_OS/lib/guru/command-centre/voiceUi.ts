@@ -28,8 +28,48 @@ export const VOICE_ERROR_MESSAGES = {
   silent_audio: "The recording was silent. Speak closer to the microphone, then try again.",
   no_speech: "No speech was recognised. You can type or edit the message.",
   transcription_failed: "Transcription failed. You can type or edit the message.",
-  live_disabled: "Browser speech recognition did not capture text, and live transcription is currently disabled.",
+  live_disabled: "Live AI transcription is off until the Super Admin pilot is approved. You can type the message, or use the labelled browser fallback.",
+  network: "The transcription request failed. Check the network and try again.",
+  too_long: "The recording is too long. Finish within 90 seconds, then send.",
 } as const;
+
+export const MAX_RECORDING_SECONDS = 90;
+
+export async function blobToWav(blob: Blob): Promise<Blob> {
+  const context = new AudioContext();
+  try {
+    const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+    const samples = decoded.getChannelData(0);
+    const sampleRate = decoded.sampleRate;
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+    const writeString = (offset: number, value: string) => {
+      for (let index = 0; index < value.length; index += 1) view.setUint8(offset + index, value.charCodeAt(index));
+    };
+    writeString(0, "RIFF");
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeString(8, "WAVE");
+    writeString(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeString(36, "data");
+    view.setUint32(40, samples.length * 2, true);
+    let offset = 44;
+    for (let index = 0; index < samples.length; index += 1) {
+      const sample = Math.max(-1, Math.min(1, samples[index] ?? 0));
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      offset += 2;
+    }
+    return new Blob([buffer], { type: "audio/wav" });
+  } finally {
+    void context.close().catch(() => undefined);
+  }
+}
 
 export function createPushToTalkSession() {
   let generation = 0;

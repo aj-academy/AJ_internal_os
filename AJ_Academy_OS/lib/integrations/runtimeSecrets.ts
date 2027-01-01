@@ -34,6 +34,8 @@ export type GuruRuntimeSecrets = {
   speech: AiAssignment;
   fallback: AiAssignment | null;
   cost: AiCostControls;
+  liveAiPilotEnabled: boolean;
+  vocabularyOverride: unknown;
 };
 
 export type N8nRuntimeConfig = {
@@ -192,6 +194,8 @@ export async function hydrateIntegrationRuntimeSecrets(): Promise<void> {
       speech: assignmentOrDefault(ai?.public_config.speech, selected === "openai" ? "openai" : "browser", "", true),
       fallback: fallbackParsed.provider === "mock" && !fallbackParsed.model ? null : fallbackParsed,
       cost: readCostControls(ai?.public_config ?? {}),
+      liveAiPilotEnabled: ai?.public_config.live_ai_pilot_enabled === true || ai?.public_config.live_ai_pilot_enabled === "true",
+      vocabularyOverride: ai?.public_config.guru_vocabulary ?? null,
     };
     n8nSigningSecret = n8nSecrets.signing_secret || "";
   } catch {
@@ -215,6 +219,8 @@ export async function hydrateIntegrationRuntimeSecrets(): Promise<void> {
       speech: { provider: "browser", model: "" },
       fallback: null,
       cost: readCostControls({}),
+      liveAiPilotEnabled: false,
+      vocabularyOverride: null,
     };
     n8nSigningSecret = "";
     n8nRuntime = {
@@ -250,6 +256,8 @@ export function getCachedGuruRuntimeSecrets(): GuruRuntimeSecrets {
     speech: { provider: "browser", model: "" },
     fallback: null,
     cost: readCostControls({}),
+    liveAiPilotEnabled: false,
+    vocabularyOverride: null,
   };
 }
 

@@ -83,9 +83,16 @@ export function applyVerification(model: DiscoveredModel, verification: ModelVer
   };
 }
 
-export function modelSupportsAudioInput(model: DiscoveredModel | undefined, verification: ModelVerification | undefined): boolean {
+export function modelSupportsAudioInput(
+  model: DiscoveredModel | undefined,
+  verification: ModelVerification | undefined,
+  modelId?: string,
+): boolean {
   if (verification?.audio_transcription === true) return true;
-  return model?.capabilities.audio_input === "supported" || model?.capabilities.speech_to_text === "supported";
+  if (verification?.audio_transcription === false) return false;
+  if (model?.capabilities.audio_input === "supported" || model?.capabilities.speech_to_text === "supported") return true;
+  const id = (modelId || model?.id || "").toLowerCase();
+  return /gemini/.test(id) ? /flash|pro|audio|live|transcribe|native/.test(id) && !/embed|imagen|tts/.test(id) : false;
 }
 
 export function modelSupportsSpeechOutput(model: DiscoveredModel | undefined, verification: ModelVerification | undefined): boolean {

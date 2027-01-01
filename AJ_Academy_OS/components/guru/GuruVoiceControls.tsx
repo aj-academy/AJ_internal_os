@@ -4,8 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { Mic, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
+  blobToWav,
   createClickToTalkSession,
   isSilentPcm,
+  MAX_RECORDING_SECONDS,
   microphoneErrorMessage,
   playbackLanguage,
   recorderMimeType,
@@ -51,12 +53,14 @@ function formatTimer(seconds: number): string {
 export function GuruVoiceControls(props: {
   apiBase: string;
   disabled?: boolean;
-  onTranscript: (text: string) => void;
+  onTranscript: (text: string, meta?: { fallback?: boolean; sourceLabel?: string }) => void;
 }) {
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [fallbackNote, setFallbackNote] = useState<string | null>(null);
+  const [useBrowserFallback, setUseBrowserFallback] = useState(false);
   const [levels, setLevels] = useState<number[]>(Array.from({ length: 16 }, () => 8));
   const mediaRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -208,10 +212,13 @@ export function GuruVoiceControls(props: {
     if (token == null) return;
     tokenRef.current = token;
     setError(null);
+    setFallbackNote(null);
     browserTextRef.current = "";
     peakRef.current = 0;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
       if (!sessionRef.current.shouldKeep(token)) {
         stopMediaTracks(stream);
         return;
@@ -227,15 +234,25 @@ export function GuruVoiceControls(props: {
       };
       recorder.start(250);
       mediaRef.current = recorder;
-      keepRecognisingRef.current = true;
-      startRecognition();
+      if (useBrowserFallback) {
+        keepRecognisingRef.current = true;
+        startRecognition();
+      }
       startMeters(stream);
       if (!sessionRef.current.markRecording(token)) {
         releaseMicrophone();
         return;
       }
       setSeconds(0);
-      timerRef.current = window.setInterval(() => setSeconds((value) => value + 1), 1000);
+      timerRef.current = window.setInterval(() => {
+        setSeconds((value) => {
+          if (value + 1 >= MAX_RECORDING_SECONDS) {
+            void finishRecording();
+            return MAX_RECORDING_SECONDS;
+          }
+          return value + 1;
+        });
+      }, 1000);
       setRecording(true);
     } catch (error) {
       sessionRef.current.reset();
@@ -292,28 +309,49 @@ export function GuruVoiceControls(props: {
     const controller = new AbortController();
     abortRef.current = controller;
     try {
+      let upload = blob;
+      let mimeType = blob.type || "audio/webm";
+      try {
+        upload = await blobToWav(blob);
+        mimeType = "audio/wav";
+      } catch {
+        upload = blob;
+      }
       const res = await fetch(`${props.apiBase}/voice`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({
-          audio_base64: await blobToBase64(blob),
-          mime_type: blob.type || "audio/webm",
-          browser_transcript: browserTextRef.current,
-          language_hint: speechRecognitionLang(typeof navigator !== "undefined" ? navigator.language : "ta-IN"),
+          audio_base64: await blobToBase64(upload),
+          mime_type: mimeType,
+          browser_transcript: useBrowserFallback ? browserTextRef.current : "",
+          allow_browser_fallback: useBrowserFallback,
+          language_hint: "auto",
         }),
       });
-      const payload = (await res.json()) as { text?: string; error?: string };
+      const payload = (await res.json()) as {
+        text?: string;
+        error?: string;
+        fallback?: boolean;
+        source_label?: string;
+        provider?: string;
+        mocked?: boolean;
+      };
       if (!res.ok) {
         setError(payload.error ?? VOICE_ERROR_MESSAGES.transcription_failed);
       } else if (payload.text) {
-        props.onTranscript(payload.text);
+        if (payload.fallback || payload.provider === "browser") {
+          setFallbackNote(payload.source_label ?? "Browser speech recognition fallback. Device language may be wrong for Tamil or Tanglish.");
+        } else {
+          setFallbackNote(payload.source_label ?? "AI transcription");
+        }
+        props.onTranscript(payload.text, { fallback: Boolean(payload.fallback), sourceLabel: payload.source_label });
       } else {
         setError(payload.error ?? VOICE_ERROR_MESSAGES.no_speech);
       }
     } catch (error) {
       if (!(error instanceof DOMException && error.name === "AbortError")) {
-        setError(VOICE_ERROR_MESSAGES.transcription_failed);
+        setError(VOICE_ERROR_MESSAGES.network);
       }
     }
     abortRef.current = null;
@@ -357,7 +395,18 @@ export function GuruVoiceControls(props: {
           {busy ? <Square className="size-4" /> : <Mic className="size-4" />}
         </Button>
       )}
+      {!recording ? (
+        <label className="flex w-full items-center gap-2 text-xs text-[#6b6256]">
+          <input
+            type="checkbox"
+            checked={useBrowserFallback}
+            onChange={(event) => setUseBrowserFallback(event.target.checked)}
+          />
+          Use labelled browser fallback (device language)
+        </label>
+      ) : null}
       {busy && !recording ? <p className="w-full text-xs text-[#6b6256]">Transcribing the recording…</p> : null}
+      {fallbackNote ? <p className="w-full text-xs text-[#6b6256]">{fallbackNote}</p> : null}
       {error ? <p className="w-full text-xs text-red-700">{error}</p> : null}
     </div>
   );

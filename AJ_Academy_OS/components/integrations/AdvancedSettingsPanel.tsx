@@ -357,6 +357,52 @@ export function AdvancedSettingsPanel(props: {
         ) : null}
       </Section>
 
+      <Section title="Live AI pilot" defaultOpen>
+        <p className="text-xs text-[#6b5d4d]">
+          Super Admin can enable live Gemini conversation and transcription after review. During this pilot, only Super
+          Admin sessions use live AI. This does not enable CRM writes, WhatsApp sending, email sending, or n8n execution.
+          The selected provider is never changed silently.
+        </p>
+        <label className="flex items-center gap-2 text-sm text-[#3d3428]">
+          <input
+            type="checkbox"
+            checked={draftValue("live_ai_pilot_enabled", ai?.public_config.live_ai_pilot_enabled === true ? "true" : "false") === "true"}
+            onChange={(event) => setDraft("live_ai_pilot_enabled", event.target.checked ? "true" : "false")}
+            disabled={!props.canConfigure}
+          />
+          Enable live AI conversation and transcription pilot
+        </label>
+        <label className="block space-y-1 text-xs text-[#6b5d4d]">
+          <span>Editable GURU vocabulary JSON</span>
+          <textarea
+            className="min-h-28 w-full rounded-xl border border-[#e8dcc8] bg-white px-3 py-2 text-xs text-[#3d3428]"
+            value={draftValue(
+              "guru_vocabulary",
+              Array.isArray(ai?.public_config.guru_vocabulary) ? JSON.stringify(ai?.public_config.guru_vocabulary, null, 2) : "",
+            )}
+            onChange={(event) => setDraft("guru_vocabulary", event.target.value)}
+            disabled={!props.canConfigure}
+            placeholder="Leave blank to use the built-in vocabulary library."
+          />
+        </label>
+        {props.canConfigure ? (
+          <Button
+            size="sm"
+            onClick={() =>
+              void saveAi({
+                live_ai_pilot_enabled: draftValue("live_ai_pilot_enabled", ai?.public_config.live_ai_pilot_enabled === true ? "true" : "false"),
+                guru_vocabulary: draftValue("guru_vocabulary"),
+              })
+            }
+            disabled={busy !== null}
+          >
+            Save pilot settings
+          </Button>
+        ) : (
+          <p className="text-xs text-[#8a7a65]">Pilot settings are limited to Super Admin.</p>
+        )}
+      </Section>
+
       <Section title="Limits, usage, and estimated costs">
         <div className="grid gap-2 sm:grid-cols-2">
           {(

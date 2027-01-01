@@ -26,7 +26,7 @@ export async function POST(request: Request) {
       actorRole: session.profile.role || "employee",
     });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
-    return NextResponse.json({ ...commandCentreBootstrap(), turn: result.turn });
+    return NextResponse.json({ ...commandCentreBootstrap(session.profile.role || "employee"), turn: result.turn });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not record the decision.";
     return NextResponse.json({ error: commandCentreTableMissingMessage(message) ?? message }, { status: 400 });

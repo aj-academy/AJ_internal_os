@@ -92,16 +92,29 @@ describe("GURU conversational UI helpers", () => {
     });
     assert.equal(transcript.text, "");
     assert.equal(transcript.code, "live_disabled");
-    assert.match(transcript.error ?? "", /live transcription is currently disabled/i);
+    assert.match(transcript.error ?? "", /live AI transcription is off/i);
   });
 
-  test("browser transcript still wins when live transcription is off", async () => {
+  test("browser transcript is only a labelled fallback when live transcription is off", async () => {
     const transcript = await transcribeVoice({
       audioBase64: Buffer.alloc(1200, 7).toString("base64"),
       browserTranscript: "வணக்கம் create lead for Priya",
+      allowBrowserFallback: true,
     });
     assert.equal(transcript.provider, "browser");
+    assert.equal(transcript.fallback, true);
+    assert.equal(transcript.mocked, true);
     assert.equal(transcript.text, "வணக்கம் create lead for Priya");
+    assert.match(transcript.source_label ?? "", /Browser speech recognition fallback/i);
+  });
+
+  test("partial browser transcript is not treated as Gemini success", async () => {
+    const transcript = await transcribeVoice({
+      audioBase64: Buffer.alloc(1200, 7).toString("base64"),
+      browserTranscript: "partial browser text",
+    });
+    assert.notEqual(transcript.provider, "gemini");
+    assert.equal(transcript.mocked, true);
   });
 
   test("rejects unsafe or oversized attachments and accepts csv", async () => {

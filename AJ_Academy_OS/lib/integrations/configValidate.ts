@@ -87,6 +87,18 @@ export function parseConfigWrite(
         publicConfig[field] = value;
       }
     }
+    if (body.live_ai_pilot_enabled !== undefined) {
+      publicConfig.live_ai_pilot_enabled = body.live_ai_pilot_enabled === true || body.live_ai_pilot_enabled === "true";
+    }
+    if (typeof body.guru_vocabulary === "string" && body.guru_vocabulary.trim()) {
+      try {
+        const parsed = JSON.parse(body.guru_vocabulary) as unknown;
+        if (!Array.isArray(parsed)) return { ok: false, error: "GURU vocabulary must be a JSON array." };
+        publicConfig.guru_vocabulary = parsed;
+      } catch {
+        return { ok: false, error: "GURU vocabulary must be valid JSON." };
+      }
+    }
     return { ok: true, publicConfig, secrets };
   }
 

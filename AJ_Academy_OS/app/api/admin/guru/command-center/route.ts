@@ -23,7 +23,7 @@ function jsonError(error: unknown, fallback: string, status = 400) {
 
 export async function GET(request: Request) {
   const session = await requireActiveAdminApi();
-  if (session.response || !session.user) return session.response!;
+  if (session.response || !session.user || !session.profile) return session.response!;
   await hydrateIntegrationRuntimeSecrets();
 
   const sessionId = new URL(request.url).searchParams.get("session_id");
@@ -46,7 +46,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "Command session not found." }, { status: 404 });
     }
     return NextResponse.json({
-      ...commandCentreBootstrap(),
+      ...commandCentreBootstrap(session.profile.role),
       sessions,
       ...(sessionId ? { turn } : {}),
     });
@@ -57,7 +57,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   const session = await requireActiveAdminApi();
-  if (session.response || !session.user) return session.response!;
+  if (session.response || !session.user || !session.profile) return session.response!;
   await hydrateIntegrationRuntimeSecrets();
 
   let body: unknown;
@@ -81,7 +81,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
     return NextResponse.json({
-      ...commandCentreBootstrap(),
+      ...commandCentreBootstrap(session.profile.role),
       turn: result.turn,
     });
   } catch (error) {

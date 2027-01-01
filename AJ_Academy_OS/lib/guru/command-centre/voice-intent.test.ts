@@ -171,6 +171,7 @@ describe("GURU voice and intent", () => {
       browserTranscript: "crreate led for priya",
     });
     assert.equal(transcript.mocked, true);
+    assert.equal(transcript.fallback, true);
     assert.equal(transcript.text, "crreate led for priya");
   });
 
