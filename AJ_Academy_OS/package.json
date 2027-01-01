@@ -13,6 +13,7 @@
     "test:command-centre:sql": "node scripts/verify-command-centre-sql.mjs",
     "test:integrations": "npx --yes tsx --test lib/integrations/configuration.test.ts",
     "test:integrations:sql": "node scripts/verify-integration-configuration-sql.mjs",
+    "test:integrations:save": "npx --yes tsx scripts/verify-integration-configuration-save.mjs",
     "test:gateway:security": "npx --yes tsx --test lib/integrations/gateway/gateway.test.ts lib/integrations/gateway/gateway.readiness.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:smoke": "playwright test e2e/auth.setup.ts e2e/smoke",

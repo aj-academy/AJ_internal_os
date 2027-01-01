@@ -21,12 +21,23 @@ export function isIntegrationProvider(value: unknown): value is IntegrationProvi
   return typeof value === "string" && (INTEGRATION_PROVIDERS as readonly string[]).includes(value);
 }
 
+function isDuplicateKeyError(message: string): boolean {
+  return /duplicate key|unique constraint|23505/i.test(message);
+}
+
+function isMissingTableError(message: string, tablePattern: RegExp): boolean {
+  if (!message || isDuplicateKeyError(message)) return false;
+  const missingTable =
+    /could not find the table|schema cache|does not exist|undefined table|42P01/i.test(message);
+  return missingTable && tablePattern.test(message);
+}
+
 export function integrationsTableMissingMessage(errorMessage: string | undefined): string | null {
   const message = errorMessage ?? "";
-  if (/aj_integration_provider_/i.test(message)) {
+  if (isMissingTableError(message, /aj_integration_provider_/i)) {
     return "Integration configuration tables are missing. Run AJ_Academy_SB/aj_integration_configuration_schema.sql, then reload.";
   }
-  if (/aj_integrations|aj_integration_runs|schema cache|does not exist|Could not find the table/i.test(message)) {
+  if (isMissingTableError(message, /aj_integrations|aj_integration_runs/i)) {
     return "Integration tables are missing. Run AJ_Academy_SB/aj_integrations_schema.sql in the test Supabase project, then reload.";
   }
   return null;

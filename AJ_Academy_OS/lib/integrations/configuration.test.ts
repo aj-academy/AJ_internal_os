@@ -6,11 +6,13 @@ import { beforeEach, describe, test } from "node:test";
 import { testProviderConnection, setConnectionTestFetchForTests } from "./connectionTest";
 import { parseConfigWrite } from "./configValidate";
 import {
+  configurationTableMissingMessage,
   disconnectProviderConfig,
   listProviderConfigs,
   saveProviderConfig,
   setIntegrationConfigMemoryForTests,
 } from "./configStore";
+import { integrationsTableMissingMessage } from "./records";
 import { decryptSecretPayload, encryptSecretPayload, maskSecret } from "./crypto";
 import { parsePublicHttpsUrl } from "./ssrf";
 import { getGuruProviderStatus } from "../guru/command-centre/providers";
@@ -155,6 +157,64 @@ describe("Integration configuration security", () => {
     const grok = listed.find((row) => row.config_key === "grok");
     assert.equal(grok?.has_secrets, false);
     assert.equal(grok?.connection_status, "not_configured");
+  });
+
+  test("duplicate-key errors are not reported as missing configuration tables", () => {
+    const duplicate =
+      'duplicate key value violates unique constraint "aj_integration_provider_configs_config_key_key"';
+    assert.equal(configurationTableMissingMessage(duplicate), null);
+    assert.equal(integrationsTableMissingMessage(duplicate), null);
+    assert.match(
+      configurationTableMissingMessage(
+        "Could not find the table 'public.aj_integration_provider_configs' in the schema cache",
+      ) ?? "",
+      /configuration tables are missing/i,
+    );
+  });
+
+  test("saving an existing provider updates the pre-seeded row and default provider", async () => {
+    const first = await saveProviderConfig({
+      configKey: "openai",
+      publicConfig: { model: "gpt-4o-mini" },
+      secrets: { api_key: "sk-test-openai-key" },
+      actorId: "super-admin",
+    });
+    assert.equal(first.public_config.model, "gpt-4o-mini");
+    const edited = await saveProviderConfig({
+      configKey: "openai",
+      publicConfig: { model: "gpt-4o" },
+      secrets: {},
+      actorId: "super-admin",
+    });
+    assert.equal(edited.public_config.model, "gpt-4o");
+    assert.equal(edited.masks.api_key, "••••-key");
+    const updated = await saveProviderConfig({
+      configKey: "openai",
+      publicConfig: { model: "gpt-4.1-mini" },
+      secrets: { api_key: "sk-test-openai-updated" },
+      actorId: "super-admin",
+    });
+    assert.equal(updated.public_config.model, "gpt-4.1-mini");
+    assert.equal(updated.masks.api_key, "••••ated");
+    const ai = await saveProviderConfig({
+      configKey: "ai",
+      publicConfig: { default_provider: "openai" },
+      secrets: {},
+      actorId: "super-admin",
+    });
+    assert.equal(ai.public_config.default_provider, "openai");
+    await hydrateIntegrationRuntimeSecrets();
+    assert.equal(getGuruProviderStatus().default_provider, "openai");
+    assert.equal(getGuruProviderStatus().live_calls_enabled, false);
+  });
+
+  test("config and secrets upserts target the unique config_key", () => {
+    const source = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "./configStore.ts"),
+      "utf8",
+    );
+    assert.match(source, /from\("aj_integration_provider_configs"\)\.upsert\([\s\S]*\{ onConflict: "config_key" \}/);
+    assert.match(source, /from\("aj_integration_provider_secrets"\)\.upsert\([\s\S]*\{ onConflict: "config_key" \}/);
   });
 
   test("SQL keeps secret rows off authenticated grants", () => {

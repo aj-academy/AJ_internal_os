@@ -28,9 +28,22 @@ type MemoryRow = StoredProviderConfig & { secrets: Record<string, string> };
 
 const memory = new Map<IntegrationConfigKey, MemoryRow>();
 let useMemory = false;
+type ConfigAdminClient = {
+  from: (table: string) => ReturnType<ReturnType<typeof createAdminClient>["from"]>;
+};
+
+let adminClientForTests: ConfigAdminClient | null = null;
 
 export function isIntegrationConfigMemoryEnabled() {
   return useMemory;
+}
+
+export function setIntegrationConfigAdminClientForTests(client: ConfigAdminClient | null) {
+  adminClientForTests = client;
+}
+
+function getConfigAdminClient(): ConfigAdminClient {
+  return adminClientForTests ?? createAdminClient();
 }
 
 export function setIntegrationConfigMemoryForTests(enabled: boolean) {
@@ -83,9 +96,20 @@ function withoutSecrets(row: MemoryRow): StoredProviderConfig {
   };
 }
 
+function isDuplicateKeyError(message: string): boolean {
+  return /duplicate key|unique constraint|23505/i.test(message);
+}
+
+function isMissingConfigurationTableError(message: string): boolean {
+  if (!message || isDuplicateKeyError(message)) return false;
+  const missingTable =
+    /could not find the table|schema cache|does not exist|undefined table|42P01/i.test(message);
+  return missingTable && /aj_integration_provider_/i.test(message);
+}
+
 export function configurationTableMissingMessage(errorMessage: string | undefined): string | null {
   const message = errorMessage ?? "";
-  if (/aj_integration_provider_|schema cache|does not exist|Could not find the table/i.test(message)) {
+  if (isMissingConfigurationTableError(message)) {
     return "Integration configuration tables are missing. Run AJ_Academy_SB/aj_integration_configuration_schema.sql, then reload.";
   }
   return null;
@@ -98,7 +122,7 @@ export async function listProviderConfigs(): Promise<StoredProviderConfig[]> {
       return withoutSecrets(row);
     });
   }
-  const admin = createAdminClient();
+  const admin = getConfigAdminClient();
   const { data: configs, error } = await admin
     .from("aj_integration_provider_configs")
     .select("config_key,public_config,connection_status,last_test_at,last_test_status,last_test_error")
@@ -129,7 +153,7 @@ export async function listProviderConfigs(): Promise<StoredProviderConfig[]> {
 export async function readProviderSecrets(configKey: IntegrationConfigKey): Promise<Record<string, string>> {
   if (useMemory) return { ...(memory.get(configKey)?.secrets ?? {}) };
   if (!integrationSecretsKeyConfigured()) return {};
-  const admin = createAdminClient();
+  const admin = getConfigAdminClient();
   const { data, error } = await admin
     .from("aj_integration_provider_secrets")
     .select("ciphertext,iv,auth_tag")
@@ -184,32 +208,38 @@ export async function saveProviderConfig(input: {
     throw new Error("AJ_INTEGRATION_SECRETS_KEY is missing or invalid. Store a 32-byte key outside the database.");
   }
 
-  const admin = createAdminClient();
-  const { error: configError } = await admin.from("aj_integration_provider_configs").upsert({
-    brand: "aj",
-    config_key: input.configKey,
-    public_config: publicConfig,
-    connection_status: status,
-    last_test_at: null,
-    last_test_status: null,
-    last_test_error: null,
-    updated_by: input.actorId,
-    updated_at: new Date().toISOString(),
-  });
+  const admin = getConfigAdminClient();
+  const { error: configError } = await admin.from("aj_integration_provider_configs").upsert(
+    {
+      brand: "aj",
+      config_key: input.configKey,
+      public_config: publicConfig,
+      connection_status: status,
+      last_test_at: null,
+      last_test_status: null,
+      last_test_error: null,
+      updated_by: input.actorId,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "config_key" },
+  );
   if (configError) throw new Error(configError.message);
 
   if (hasSecrets) {
     const blob = encryptSecretPayload(mergedSecrets);
-    const { error: secretError } = await admin.from("aj_integration_provider_secrets").upsert({
-      brand: "aj",
-      config_key: input.configKey,
-      ciphertext: blob.ciphertext,
-      iv: blob.iv,
-      auth_tag: blob.auth_tag,
-      masks,
-      updated_by: input.actorId,
-      updated_at: new Date().toISOString(),
-    });
+    const { error: secretError } = await admin.from("aj_integration_provider_secrets").upsert(
+      {
+        brand: "aj",
+        config_key: input.configKey,
+        ciphertext: blob.ciphertext,
+        iv: blob.iv,
+        auth_tag: blob.auth_tag,
+        masks,
+        updated_by: input.actorId,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "config_key" },
+    );
     if (secretError) throw new Error(secretError.message);
   }
 
@@ -234,7 +264,7 @@ export async function disconnectProviderConfig(configKey: IntegrationConfigKey, 
     });
     return;
   }
-  const admin = createAdminClient();
+  const admin = getConfigAdminClient();
   await admin.from("aj_integration_provider_secrets").delete().eq("config_key", configKey).eq("brand", "aj");
   const { error } = await admin
     .from("aj_integration_provider_configs")
@@ -267,7 +297,7 @@ export async function recordProviderTest(input: {
     current.last_test_error = input.error;
     return;
   }
-  const admin = createAdminClient();
+  const admin = getConfigAdminClient();
   const { error } = await admin
     .from("aj_integration_provider_configs")
     .update({
