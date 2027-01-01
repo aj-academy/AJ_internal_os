@@ -541,6 +541,7 @@ Run **`aj_integrations_schema.sql`** after `schema.sql`. Confirm a recoverable b
 - Then run **`aj_ai_provider_models_schema.sql`** to add the remaining AI provider rows and usage tracking. Existing saved Gemini, OpenAI, and Grok credentials are preserved
 - Super Admin saves credentials. APIs never return stored secrets
 - App: Admin sidebar **Administration → Integrations** → `/admin/integrations`
+- The Integrations page is a card dashboard. Connect or Manage opens a drawer. Advanced Settings and Activity History are separate sections. This UI change needs no extra SQL.
 - Local setup: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md`
 - Release checklist: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_RELEASE_CHECKLIST.md`
 - Test verification: `AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md`
