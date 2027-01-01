@@ -24,7 +24,7 @@ export const INTEGRATION_PROVIDER_DESCRIPTIONS: Record<IntegrationProvider, stri
   whatsapp: "WhatsApp Business Cloud API configuration. Test connection does not send messages.",
   email: "Provider email configuration. Test connection does not send email. Staff outreach send is unchanged.",
   website: "Website enquiry intake configuration. Test connection does not create leads.",
-  ai: "OpenAI, Grok, and Gemini credentials, models, and default provider for GURU. Live Command Centre calls stay gated.",
+  ai: "Provider-independent GURU AI credentials, discovered models, assignments, and cost controls. Live Command Centre calls stay gated.",
 };
 
 export type IntegrationConnectionStatus =

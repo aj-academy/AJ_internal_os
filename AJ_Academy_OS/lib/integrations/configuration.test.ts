@@ -18,6 +18,12 @@ import { parsePublicHttpsUrl } from "./ssrf";
 import { getGuruProviderStatus } from "../guru/command-centre/providers";
 import { hydrateIntegrationRuntimeSecrets, resetIntegrationRuntimeSecretsForTests } from "./runtimeSecrets";
 import { getGatewayConfig, setGatewayHmacOverlay } from "./gateway/config";
+import { parseConfigWrite as parseAiWrite } from "./configValidate";
+import { discoverProviderModels } from "./ai/discovery";
+import { setAiFetchForTests } from "./ai/http";
+import { runBillableAiTest } from "./ai/connection";
+import { transcribeVoice } from "../guru/command-centre/voice";
+import { capabilitiesFromProviderMetadata } from "./ai/capabilities";
 
 beforeEach(() => {
   process.env.AJ_INTEGRATION_SECRETS_KEY = "11".repeat(32);
@@ -30,6 +36,7 @@ beforeEach(() => {
   setIntegrationConfigMemoryForTests(true);
   resetIntegrationRuntimeSecretsForTests();
   setConnectionTestFetchForTests(null);
+  setAiFetchForTests(null);
 });
 
 describe("Integration configuration security", () => {
@@ -73,11 +80,11 @@ describe("Integration configuration security", () => {
       secrets: { api_key: "sk-test-openai-key" },
       actorId: "super-admin",
     });
-    setConnectionTestFetchForTests(async () => new Response(JSON.stringify({ data: [] }), { status: 200 }));
+    setConnectionTestFetchForTests(async () => new Response(JSON.stringify({ data: [{ id: "gpt-4o-mini" }] }), { status: 200 }));
     const result = await testProviderConnection("openai");
     assert.equal(result.ok, true);
     assert.equal(result.live_execution, false);
-    assert.match(result.message, /No completion/i);
+    assert.match(result.message, /not text or audio generation|Model list/i);
   });
 
   test("n8n connection tests do not trigger workflows", async () => {
@@ -243,5 +250,122 @@ describe("Integration configuration security", () => {
     );
     assert.match(testRoute, /live_execution: false/);
     assert.doesNotMatch(testRoute, /sendWhatsApp|sendEmail|triggerWorkflow/);
+  });
+
+  test("accepts newly released model IDs without a hardcoded list", () => {
+    const parsed = parseAiWrite("openai", { model: "gpt-newly-released" });
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.equal(parsed.publicConfig.model, "gpt-newly-released");
+    const custom = parseAiWrite("custom", { base_url: "https://127.0.0.1/v1", api_key: "x" });
+    assert.equal(custom.ok, false);
+  });
+
+  test("preserves an existing Gemini key when the model is edited", async () => {
+    await saveProviderConfig({
+      configKey: "gemini",
+      publicConfig: { model: "gemini-2.0-flash" },
+      secrets: { api_key: "gemini-live-secret" },
+      actorId: "super-admin",
+    });
+    const edited = await saveProviderConfig({
+      configKey: "gemini",
+      publicConfig: { model: "gemini-discovered-model" },
+      secrets: {},
+      actorId: "super-admin",
+    });
+    assert.equal(edited.has_secrets, true);
+    assert.equal(edited.masks.api_key, "••••cret");
+    assert.equal(JSON.stringify(edited).includes("gemini-live-secret"), false);
+  });
+
+  test("discovers paginated provider models and keeps capabilities unverified without metadata", async () => {
+    let calls = 0;
+    setAiFetchForTests(async (input) => {
+      calls += 1;
+      const url = String(input);
+      if (url.includes("pageToken=page-2")) {
+        return new Response(JSON.stringify({ models: [{ name: "models/gemini-page-two", displayName: "Gemini Page Two" }] }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          models: [{ name: "models/gemini-page-one", displayName: "Gemini Page One", supportedGenerationMethods: ["generateContent"], inputTokenLimit: 128000 }],
+          nextPageToken: "page-2",
+        }),
+        { status: 200 },
+      );
+    });
+    const discovered = await discoverProviderModels({
+      provider: "gemini",
+      apiKey: "gemini-key",
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    });
+    assert.equal(discovered.ok, true);
+    if (!discovered.ok) return;
+    assert.equal(calls, 2);
+    assert.equal(discovered.models.some((model) => model.id === "gemini-page-one" && model.listed), true);
+    assert.equal(discovered.models.find((model) => model.id === "gemini-page-one")?.capabilities.text_generation, "supported");
+    assert.equal(discovered.models.find((model) => model.id === "gemini-page-two")?.capabilities.audio_input, "unverified");
+  });
+
+  test("does not treat a model-list success as generation, and requires confirmation for billable tests", async () => {
+    await saveProviderConfig({
+      configKey: "openai",
+      publicConfig: { model: "gpt-4o-mini" },
+      secrets: { api_key: "sk-test-openai-key" },
+      actorId: "super-admin",
+    });
+    const denied = await runBillableAiTest({ provider: "openai", kind: "text_generation", confirmBillable: false });
+    assert.equal(denied.ok, false);
+    assert.match(denied.message, /Confirm the billable/i);
+    const caps = capabilitiesFromProviderMetadata({ id: "plain-model" });
+    assert.equal(caps.text_generation, "unverified");
+    assert.equal(caps.speech_to_text, "unverified");
+  });
+
+  test("does not send audio to a model whose audio capability is unverified", async () => {
+    await saveProviderConfig({
+      configKey: "gemini",
+      publicConfig: { model: "gemini-2.0-flash" },
+      secrets: { api_key: "gemini-key" },
+      actorId: "super-admin",
+    });
+    await saveProviderConfig({
+      configKey: "ai",
+      publicConfig: { default_provider: "gemini" },
+      secrets: {},
+      actorId: "super-admin",
+    });
+    process.env.GURU_LIVE_PROVIDER_CALLS = "true";
+    await hydrateIntegrationRuntimeSecrets();
+    let fetched = false;
+    setAiFetchForTests(async () => {
+      fetched = true;
+      return new Response("{}", { status: 500 });
+    });
+    const transcript = await transcribeVoice({
+      audioBase64: Buffer.from("fake-audio").toString("base64"),
+      browserTranscript: "வணக்கம் create lead",
+    });
+    assert.equal(fetched, false);
+    assert.equal(transcript.provider, "browser");
+    assert.equal(transcript.text, "வணக்கம் create lead");
+  });
+
+  test("maps invalid keys and rate limits without calling them missing tables", async () => {
+    await saveProviderConfig({
+      configKey: "anthropic",
+      publicConfig: { model: "claude-discovered" },
+      secrets: { api_key: "bad-key" },
+      actorId: "super-admin",
+    });
+    setConnectionTestFetchForTests(async () => new Response("invalid api key", { status: 401 }));
+    const invalid = await testProviderConnection("anthropic");
+    assert.equal(invalid.ok, false);
+    assert.match(invalid.message, /Invalid API key/i);
+    setConnectionTestFetchForTests(async () => new Response("rate limit", { status: 429 }));
+    const limited = await testProviderConnection("anthropic");
+    assert.equal(limited.ok, false);
+    assert.match(limited.message, /Rate limit/i);
   });
 });

@@ -42,10 +42,18 @@ const schemaFile = decodeURIComponent(
     "$1",
   ),
 );
+const additiveFile = decodeURIComponent(
+  new URL("../../AJ_Academy_SB/aj_ai_provider_models_schema.sql", import.meta.url).pathname.replace(
+    /^\/([A-Za-z]:)/,
+    "$1",
+  ),
+);
 
 const clientsBefore = scalar("select count(*) from public.clients;");
 runFile(schemaFile);
 runFile(schemaFile);
+runFile(additiveFile);
+runFile(additiveFile);
 
 const secretSelect = scalar(
   "select has_table_privilege('authenticated', 'public.aj_integration_provider_secrets', 'SELECT');",
@@ -75,6 +83,10 @@ if (authRead.status === 0) {
 const geminiSeed = scalar("select count(*) from public.aj_integration_provider_configs where config_key = 'gemini';");
 if (geminiSeed !== "1") {
   throw new Error("Gemini configuration row was not seeded.");
+}
+const groqSeed = scalar("select count(*) from public.aj_integration_provider_configs where config_key = 'groq';");
+if (groqSeed !== "1") {
+  throw new Error("Groq configuration row was not seeded.");
 }
 
 const clientsAfter = scalar("select count(*) from public.clients;");

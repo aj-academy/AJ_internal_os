@@ -248,6 +248,7 @@ GURU AI integration configuration (AJ-only, additive)
   Secrets table is service_role only. Encryption key is AJ_INTEGRATION_SECRETS_KEY, outside the database.
   Run after aj_integrations_schema.sql. Confirm a recoverable backup before applying to the live AJ project.
   Do not apply this SQL until production migration is explicitly approved.
+  Then run aj_ai_provider_models_schema.sql to add Groq, OpenRouter, Anthropic, DeepSeek, Mistral, NVIDIA NIM, and custom AI provider rows plus aj_ai_usage_events. Existing OpenAI/Grok/Gemini secrets and CRM rows are preserved.
   Release checklist: AJ_Academy_OS/docs/GURU_INTEGRATIONS_RELEASE_CHECKLIST.md
 
 CRM Integration API Gateway (Phase 2–3, AJ-only)

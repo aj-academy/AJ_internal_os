@@ -1,11 +1,15 @@
+import { isAiProviderId } from "@/lib/integrations/ai/catalog";
+import { modelSupportsAudioInput, modelSupportsSpeechOutput } from "@/lib/integrations/ai/capabilities";
+import { readCachedModels, readModelVerifications } from "@/lib/integrations/ai/config";
+import { speakAiText, transcribeAiAudio } from "@/lib/integrations/ai/generate";
 import { completeGuruPrompt, getGuruProviderStatus } from "@/lib/guru/command-centre/providers";
+import { listProviderConfigs } from "@/lib/integrations/configStore";
 import { getCachedGuruRuntimeSecrets, hydrateIntegrationRuntimeSecrets } from "@/lib/integrations/runtimeSecrets";
-import { PINNED_PROVIDER_HOSTS } from "@/lib/integrations/ssrf";
 
 export type VoiceTranscript = {
   text: string;
   mocked: boolean;
-  provider: "openai" | "grok" | "gemini" | "browser" | "mock";
+  provider: string;
   language_hint: string | null;
 };
 
@@ -13,7 +17,7 @@ export type VoiceSpeech = {
   audio_base64: string | null;
   mime_type: string | null;
   mocked: boolean;
-  provider: "openai" | "gemini" | "browser" | "mock";
+  provider: string;
   text: string;
 };
 
@@ -31,128 +35,110 @@ export function decodeAudioPayload(audioBase64: unknown): Buffer | null {
   }
 }
 
-async function transcribeGemini(audio: Buffer, mimeType: string): Promise<string> {
-  const runtime = getCachedGuruRuntimeSecrets();
-  const response = await fetch(
-    `https://${PINNED_PROVIDER_HOSTS.gemini}/v1beta/models/${encodeURIComponent(runtime.geminiModel)}:generateContent`,
-    {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-goog-api-key": runtime.geminiKey,
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: "user",
-            parts: [
-              {
-                text: "Transcribe this employee speech. Keep Tamil, English, Tanglish, Hindi, names, dates, amounts, phones, and addresses. Do not translate unless needed for names. Return only the transcript.",
-              },
-              { inline_data: { mime_type: mimeType || "audio/webm", data: audio.toString("base64") } },
-            ],
-          },
-        ],
-      }),
-    },
-  );
-  if (!response.ok) throw new Error("Gemini transcription failed.");
-  const payload = (await response.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  const text = payload.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("").trim();
-  if (!text) throw new Error("Gemini returned an empty transcript.");
-  return text;
+async function assignmentSupportsAudio(providerId: string, model: string): Promise<boolean> {
+  if (!isAiProviderId(providerId) || !model) return false;
+  const configs = await listProviderConfigs();
+  const row = configs.find((item) => item.config_key === providerId);
+  const cached = readCachedModels(row?.public_config ?? {}).find((item) => item.id === model);
+  const verification = readModelVerifications(row?.public_config ?? {})[model];
+  return modelSupportsAudioInput(cached, verification);
 }
 
-async function transcribeOpenAi(audio: Buffer, mimeType: string): Promise<string> {
-  const runtime = getCachedGuruRuntimeSecrets();
-  const form = new FormData();
-  form.set("model", "whisper-1");
-  form.set("file", new Blob([new Uint8Array(audio)], { type: mimeType || "audio/webm" }), "speech.webm");
-  const response = await fetch(`https://${PINNED_PROVIDER_HOSTS.openai}/v1/audio/transcriptions`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${runtime.openaiKey}` },
-    body: form,
-  });
-  if (!response.ok) throw new Error("OpenAI transcription failed.");
-  const payload = (await response.json()) as { text?: string };
-  if (!payload.text?.trim()) throw new Error("OpenAI returned an empty transcript.");
-  return payload.text.trim();
+async function assignmentSupportsSpeech(providerId: string, model: string): Promise<boolean> {
+  if (!isAiProviderId(providerId) || !model) return false;
+  const configs = await listProviderConfigs();
+  const row = configs.find((item) => item.config_key === providerId);
+  const cached = readCachedModels(row?.public_config ?? {}).find((item) => item.id === model);
+  const verification = readModelVerifications(row?.public_config ?? {})[model];
+  return modelSupportsSpeechOutput(cached, verification);
 }
 
 export async function transcribeVoice(input: {
   audioBase64: unknown;
   mimeType?: unknown;
   browserTranscript?: unknown;
+  languageHint?: unknown;
 }): Promise<VoiceTranscript> {
   await hydrateIntegrationRuntimeSecrets();
   const browserTranscript = typeof input.browserTranscript === "string" ? input.browserTranscript.trim() : "";
+  const languageHint = typeof input.languageHint === "string" ? input.languageHint : null;
   const audio = decodeAudioPayload(input.audioBase64);
   const mimeType = typeof input.mimeType === "string" ? input.mimeType : "audio/webm";
   const status = getGuruProviderStatus();
+  const runtime = getCachedGuruRuntimeSecrets();
+  const assignment = runtime.transcription;
 
-  if (status.live_calls_enabled && audio) {
-    try {
-      if (status.active_provider === "gemini") {
-        return { text: await transcribeGemini(audio, mimeType), mocked: false, provider: "gemini", language_hint: null };
+  if (status.live_calls_enabled && audio && isAiProviderId(assignment.provider)) {
+    const provider = runtime.providers[assignment.provider];
+    const model = assignment.model || provider.model;
+    if (provider.ready && (await assignmentSupportsAudio(assignment.provider, model))) {
+      try {
+        const text = await transcribeAiAudio({
+          provider: assignment.provider,
+          apiKey: provider.key,
+          baseUrl: provider.baseUrl,
+          model,
+          audio,
+          mimeType,
+          timeoutMs: runtime.cost.request_timeout_ms,
+        });
+        return { text, mocked: false, provider: assignment.provider, language_hint: languageHint };
+      } catch {
+        if (browserTranscript) {
+          return { text: browserTranscript, mocked: true, provider: "browser", language_hint: languageHint };
+        }
+        return {
+          text: "Mock result: transcription failed. Edit the text and send it as a command.",
+          mocked: true,
+          provider: "mock",
+          language_hint: languageHint,
+        };
       }
-      if (status.active_provider === "openai") {
-        return { text: await transcribeOpenAi(audio, mimeType), mocked: false, provider: "openai", language_hint: null };
-      }
-    } catch {
-      if (browserTranscript) {
-        return { text: browserTranscript, mocked: true, provider: "browser", language_hint: null };
-      }
-      return {
-        text: "Mock result: transcription failed. Edit the text and send it as a command.",
-        mocked: true,
-        provider: "mock",
-        language_hint: null,
-      };
     }
   }
 
   if (browserTranscript) {
-    return { text: browserTranscript, mocked: true, provider: "browser", language_hint: null };
+    return { text: browserTranscript, mocked: true, provider: "browser", language_hint: languageHint };
   }
   return {
     text: "",
     mocked: true,
     provider: "mock",
-    language_hint: null,
+    language_hint: languageHint,
   };
 }
 
 export async function speakVoice(text: string): Promise<VoiceSpeech> {
   await hydrateIntegrationRuntimeSecrets();
   const status = getGuruProviderStatus();
+  const runtime = getCachedGuruRuntimeSecrets();
   const clean = text.trim().slice(0, 2000);
   if (!clean) return { audio_base64: null, mime_type: null, mocked: true, provider: "mock", text: "" };
 
-  if (status.live_calls_enabled && status.active_provider === "openai") {
-    try {
-      const runtime = getCachedGuruRuntimeSecrets();
-      const response = await fetch(`https://${PINNED_PROVIDER_HOSTS.openai}/v1/audio/speech`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${runtime.openaiKey}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ model: "gpt-4o-mini-tts", voice: "alloy", input: clean }),
-      });
-      if (response.ok) {
-        const buffer = Buffer.from(await response.arrayBuffer());
+  const assignment = runtime.speech;
+  if (status.live_calls_enabled && isAiProviderId(assignment.provider)) {
+    const provider = runtime.providers[assignment.provider];
+    const model = assignment.model || provider.model;
+    if (provider.ready && (await assignmentSupportsSpeech(assignment.provider, model))) {
+      try {
+        const spoken = await speakAiText({
+          provider: assignment.provider,
+          apiKey: provider.key,
+          baseUrl: provider.baseUrl,
+          model,
+          text: clean,
+          timeoutMs: runtime.cost.request_timeout_ms,
+        });
         return {
-          audio_base64: buffer.toString("base64"),
-          mime_type: "audio/mpeg",
+          audio_base64: spoken.audio.toString("base64"),
+          mime_type: spoken.mimeType,
           mocked: false,
-          provider: "openai",
+          provider: assignment.provider,
           text: clean,
         };
+      } catch {
+        // Fall through to browser speech. Do not switch to another paid provider.
       }
-    } catch {
-      // Fall through to browser speech.
     }
   }
 

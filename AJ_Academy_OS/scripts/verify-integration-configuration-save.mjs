@@ -161,9 +161,15 @@ delete process.env.AJ_INTEGRATION_LIVE_WRITES;
 delete process.env.AJ_INTEGRATION_OUTBOUND_AUTOMATION;
 
 const clientsBefore = scalar("select count(*) from public.clients;");
+const additiveSql = decodeURIComponent(
+  new URL("../../AJ_Academy_SB/aj_ai_provider_models_schema.sql", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
+);
+const apply = spawnSync(psql, [...conn, "-f", additiveSql], { encoding: "utf8", env });
+if (apply.status !== 0) throw new Error(apply.stderr || apply.stdout || "Could not apply additive AI provider SQL.");
+
 const configCountBefore = scalar("select count(*) from public.aj_integration_provider_configs;");
-if (configCountBefore !== "9") {
-  throw new Error(`Expected 9 pre-seeded provider configurations, found ${configCountBefore}.`);
+if (configCountBefore !== "16") {
+  throw new Error(`Expected 16 pre-seeded provider configurations, found ${configCountBefore}.`);
 }
 
 const originalConfigs = queryJson(
@@ -176,7 +182,7 @@ store.setIntegrationConfigAdminClientForTests(createPsqlAdminClient());
 
 try {
   const listed = await store.listProviderConfigs();
-  if (listed.length !== 9) throw new Error("Pre-seeded provider configurations could not be listed.");
+  if (listed.length !== 16) throw new Error("Pre-seeded provider configurations could not be listed.");
 
   const saved = await store.saveProviderConfig({
     configKey: "openai",
@@ -253,7 +259,7 @@ try {
   store.setIntegrationConfigAdminClientForTests(createPsqlAdminClient());
 
   const configCountAfter = scalar("select count(*) from public.aj_integration_provider_configs;");
-  if (configCountAfter !== "9") throw new Error("Provider configuration row count changed.");
+  if (configCountAfter !== "16") throw new Error("Provider configuration row count changed.");
   const clientsAfter = scalar("select count(*) from public.clients;");
   if (clientsAfter !== clientsBefore) {
     throw new Error(`Client count changed from ${clientsBefore} to ${clientsAfter}.`);

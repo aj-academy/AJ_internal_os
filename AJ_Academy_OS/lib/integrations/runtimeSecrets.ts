@@ -1,6 +1,19 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { AI_PROVIDER_DEFINITIONS, isAiProviderId } from "@/lib/integrations/ai/catalog";
+import { providerEnabled, readAssignment, readCostControls } from "@/lib/integrations/ai/config";
+import type { AiAssignment, AiCostControls, AiProviderId } from "@/lib/integrations/ai/types";
+import { AI_PROVIDER_IDS } from "@/lib/integrations/ai/types";
 import { isIntegrationConfigMemoryEnabled, listProviderConfigs, readProviderSecrets } from "@/lib/integrations/configStore";
 import type { N8nWorkflowMapping } from "@/lib/integrations/configCatalog";
+
+export type AiRuntimeProvider = {
+  id: AiProviderId;
+  key: string;
+  model: string;
+  baseUrl: string;
+  ready: boolean;
+  enabled: boolean;
+};
 
 export type GuruRuntimeSecrets = {
   openaiKey: string;
@@ -9,11 +22,18 @@ export type GuruRuntimeSecrets = {
   openaiModel: string;
   grokModel: string;
   geminiModel: string;
-  defaultProvider: "openai" | "grok" | "gemini" | "mock";
+  defaultProvider: AiProviderId | "mock";
   aiEnabled: boolean;
   openaiReady: boolean;
   grokReady: boolean;
   geminiReady: boolean;
+  providers: Record<AiProviderId, AiRuntimeProvider>;
+  conversation: AiAssignment;
+  intent: AiAssignment;
+  transcription: AiAssignment;
+  speech: AiAssignment;
+  fallback: AiAssignment | null;
+  cost: AiCostControls;
 };
 
 export type N8nRuntimeConfig = {
@@ -40,9 +60,33 @@ function readEnv(name: string): string {
   return (process.env[name] || "").trim();
 }
 
-function providerReady(status: string | undefined, hasSecrets: boolean): boolean {
-  if (!hasSecrets) return false;
+function envKey(provider: AiProviderId): string {
+  for (const name of AI_PROVIDER_DEFINITIONS[provider].envKeys) {
+    const value = readEnv(name);
+    if (value) return value;
+  }
+  return "";
+}
+
+function providerReady(status: string | undefined, hasSecrets: boolean, enabled: boolean): boolean {
+  if (!hasSecrets || !enabled) return false;
   return status !== "connection_failed" && status !== "not_configured";
+}
+
+function emptyProviders(): Record<AiProviderId, AiRuntimeProvider> {
+  return Object.fromEntries(
+    AI_PROVIDER_IDS.map((id) => [
+      id,
+      {
+        id,
+        key: envKey(id),
+        model: "",
+        baseUrl: AI_PROVIDER_DEFINITIONS[id].defaultBaseUrl,
+        ready: false,
+        enabled: true,
+      },
+    ]),
+  ) as Record<AiProviderId, AiRuntimeProvider>;
 }
 
 async function readIntegrationFlags(): Promise<Record<string, { enabled: boolean; paused: boolean }>> {
@@ -66,29 +110,51 @@ async function readIntegrationFlags(): Promise<Record<string, { enabled: boolean
   }
 }
 
+function assignmentOrDefault(value: unknown, provider: AiAssignment["provider"], model: string, browser = false): AiAssignment {
+  const parsed = readAssignment(value, provider);
+  if (parsed.provider === "mock" && !parsed.model && provider !== "mock") {
+    return { provider, model };
+  }
+  if (browser && parsed.provider === "mock" && !parsed.model) return { provider: "browser", model: "" };
+  return parsed;
+}
+
 export async function hydrateIntegrationRuntimeSecrets(): Promise<void> {
   try {
     const configs = await listProviderConfigs();
     const flags = await readIntegrationFlags();
-    const openai = configs.find((row) => row.config_key === "openai");
-    const grok = configs.find((row) => row.config_key === "grok");
-    const gemini = configs.find((row) => row.config_key === "gemini");
     const ai = configs.find((row) => row.config_key === "ai");
-    const openaiSecrets = await readProviderSecrets("openai");
-    const grokSecrets = await readProviderSecrets("grok");
-    const geminiSecrets = await readProviderSecrets("gemini");
     const n8n = configs.find((row) => row.config_key === "n8n");
     const n8nSecrets = await readProviderSecrets("n8n");
-    const selected = typeof ai?.public_config.default_provider === "string" ? ai.public_config.default_provider : "mock";
+    const providers = emptyProviders();
+    for (const id of AI_PROVIDER_IDS) {
+      const row = configs.find((item) => item.config_key === id);
+      const secrets = await readProviderSecrets(id);
+      const definition = AI_PROVIDER_DEFINITIONS[id];
+      const baseUrl =
+        id === "custom" && typeof row?.public_config.base_url === "string" && row.public_config.base_url
+          ? row.public_config.base_url
+          : definition.defaultBaseUrl;
+      const key = secrets.api_key || envKey(id);
+      const enabled = providerEnabled(row?.public_config ?? {});
+      providers[id] = {
+        id,
+        key,
+        model: typeof row?.public_config.model === "string" ? row.public_config.model : "",
+        baseUrl,
+        ready: providerReady(row?.connection_status, Boolean(key), enabled),
+        enabled,
+      };
+    }
+    const selectedRaw = typeof ai?.public_config.default_provider === "string" ? ai.public_config.default_provider : "mock";
+    const selected = isAiProviderId(selectedRaw) ? selectedRaw : "mock";
+    const selectedModel = selected === "mock" ? "" : providers[selected].model;
     const workflows = Array.isArray(n8n?.public_config.workflows)
       ? (n8n.public_config.workflows as N8nWorkflowMapping[])
       : [];
     const allowed = Array.isArray(n8n?.public_config.allowed_actions)
       ? (n8n.public_config.allowed_actions as unknown[]).filter((item): item is string => typeof item === "string")
       : workflows.map((item) => item.key);
-    const openaiKey = openaiSecrets.api_key || readEnv("OPENAI_API_KEY");
-    const grokKey = grokSecrets.api_key || readEnv("GROK_API_KEY") || readEnv("XAI_API_KEY");
-    const geminiKey = geminiSecrets.api_key || readEnv("GEMINI_API_KEY") || readEnv("GOOGLE_API_KEY");
     n8nRuntime = {
       baseUrl: typeof n8n?.public_config.base_url === "string" ? n8n.public_config.base_url : "",
       callbackPath:
@@ -106,42 +172,49 @@ export async function hydrateIntegrationRuntimeSecrets(): Promise<void> {
       enabled: Boolean(flags.n8n?.enabled) && !flags.n8n?.paused,
       ready: Boolean(n8n?.public_config.base_url) && n8n?.connection_status !== "connection_failed",
     };
+    const fallbackParsed = readAssignment(ai?.public_config.fallback, "mock");
     guruCache = {
-      openaiKey,
-      grokKey,
-      geminiKey,
-      openaiModel:
-        (typeof openai?.public_config.model === "string" && openai.public_config.model) ||
-        readEnv("OPENAI_MODEL") ||
-        "gpt-4o-mini",
-      grokModel:
-        (typeof grok?.public_config.model === "string" && grok.public_config.model) ||
-        readEnv("GROK_MODEL") ||
-        "grok-2-latest",
-      geminiModel:
-        (typeof gemini?.public_config.model === "string" && gemini.public_config.model) ||
-        readEnv("GEMINI_MODEL") ||
-        "gemini-2.0-flash",
-      defaultProvider: selected === "openai" || selected === "grok" || selected === "gemini" ? selected : "mock",
+      openaiKey: providers.openai.key,
+      grokKey: providers.grok.key,
+      geminiKey: providers.gemini.key,
+      openaiModel: providers.openai.model || readEnv("OPENAI_MODEL"),
+      grokModel: providers.grok.model || readEnv("GROK_MODEL"),
+      geminiModel: providers.gemini.model || readEnv("GEMINI_MODEL"),
+      defaultProvider: selected,
       aiEnabled: flags.ai ? flags.ai.enabled && !flags.ai.paused : isIntegrationConfigMemoryEnabled(),
-      openaiReady: providerReady(openai?.connection_status, Boolean(openaiKey)),
-      grokReady: providerReady(grok?.connection_status, Boolean(grokKey)),
-      geminiReady: providerReady(gemini?.connection_status, Boolean(geminiKey)),
+      openaiReady: providers.openai.ready,
+      grokReady: providers.grok.ready,
+      geminiReady: providers.gemini.ready,
+      providers,
+      conversation: assignmentOrDefault(ai?.public_config.conversation, selected, selectedModel),
+      intent: assignmentOrDefault(ai?.public_config.intent, selected, selectedModel),
+      transcription: assignmentOrDefault(ai?.public_config.transcription, selected, selectedModel, true),
+      speech: assignmentOrDefault(ai?.public_config.speech, selected === "openai" ? "openai" : "browser", "", true),
+      fallback: fallbackParsed.provider === "mock" && !fallbackParsed.model ? null : fallbackParsed,
+      cost: readCostControls(ai?.public_config ?? {}),
     };
     n8nSigningSecret = n8nSecrets.signing_secret || "";
   } catch {
+    const providers = emptyProviders();
     guruCache = {
-      openaiKey: readEnv("OPENAI_API_KEY"),
-      grokKey: readEnv("GROK_API_KEY") || readEnv("XAI_API_KEY"),
-      geminiKey: readEnv("GEMINI_API_KEY") || readEnv("GOOGLE_API_KEY"),
-      openaiModel: readEnv("OPENAI_MODEL") || "gpt-4o-mini",
-      grokModel: readEnv("GROK_MODEL") || "grok-2-latest",
-      geminiModel: readEnv("GEMINI_MODEL") || "gemini-2.0-flash",
+      openaiKey: providers.openai.key,
+      grokKey: providers.grok.key,
+      geminiKey: providers.gemini.key,
+      openaiModel: readEnv("OPENAI_MODEL"),
+      grokModel: readEnv("GROK_MODEL"),
+      geminiModel: readEnv("GEMINI_MODEL"),
       defaultProvider: "mock",
       aiEnabled: false,
       openaiReady: false,
       grokReady: false,
       geminiReady: false,
+      providers,
+      conversation: { provider: "mock", model: "" },
+      intent: { provider: "mock", model: "" },
+      transcription: { provider: "browser", model: "" },
+      speech: { provider: "browser", model: "" },
+      fallback: null,
+      cost: readCostControls({}),
     };
     n8nSigningSecret = "";
     n8nRuntime = {
@@ -156,21 +229,28 @@ export async function hydrateIntegrationRuntimeSecrets(): Promise<void> {
 }
 
 export function getCachedGuruRuntimeSecrets(): GuruRuntimeSecrets {
-  return (
-    guruCache ?? {
-      openaiKey: readEnv("OPENAI_API_KEY"),
-      grokKey: readEnv("GROK_API_KEY") || readEnv("XAI_API_KEY"),
-      geminiKey: readEnv("GEMINI_API_KEY") || readEnv("GOOGLE_API_KEY"),
-      openaiModel: readEnv("OPENAI_MODEL") || "gpt-4o-mini",
-      grokModel: readEnv("GROK_MODEL") || "grok-2-latest",
-      geminiModel: readEnv("GEMINI_MODEL") || "gemini-2.0-flash",
-      defaultProvider: "mock",
-      aiEnabled: false,
-      openaiReady: Boolean(readEnv("OPENAI_API_KEY")),
-      grokReady: Boolean(readEnv("GROK_API_KEY") || readEnv("XAI_API_KEY")),
-      geminiReady: Boolean(readEnv("GEMINI_API_KEY") || readEnv("GOOGLE_API_KEY")),
-    }
-  );
+  if (guruCache) return guruCache;
+  const providers = emptyProviders();
+  return {
+    openaiKey: providers.openai.key,
+    grokKey: providers.grok.key,
+    geminiKey: providers.gemini.key,
+    openaiModel: readEnv("OPENAI_MODEL"),
+    grokModel: readEnv("GROK_MODEL"),
+    geminiModel: readEnv("GEMINI_MODEL"),
+    defaultProvider: "mock",
+    aiEnabled: false,
+    openaiReady: Boolean(providers.openai.key),
+    grokReady: Boolean(providers.grok.key),
+    geminiReady: Boolean(providers.gemini.key),
+    providers,
+    conversation: { provider: "mock", model: "" },
+    intent: { provider: "mock", model: "" },
+    transcription: { provider: "browser", model: "" },
+    speech: { provider: "browser", model: "" },
+    fallback: null,
+    cost: readCostControls({}),
+  };
 }
 
 export function getCachedN8nSigningSecret(): string {

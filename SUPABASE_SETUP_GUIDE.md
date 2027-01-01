@@ -538,6 +538,7 @@ Run **`aj_integrations_schema.sql`** after `schema.sql`. Confirm a recoverable b
 - Creates `aj_integrations` and `aj_integration_runs` with RLS for **active** `admin` / `super_admin`
 - Seeds n8n, Meta Lead Ads, WhatsApp, Email, Website leads, and AI providers as disabled, test mode on, not connected
 - Then run **`aj_integration_configuration_schema.sql`** for encrypted credential storage, including Gemini. The encryption key stays in `AJ_INTEGRATION_SECRETS_KEY`, outside the database
+- Then run **`aj_ai_provider_models_schema.sql`** to add the remaining AI provider rows and usage tracking. Existing saved Gemini, OpenAI, and Grok credentials are preserved
 - Super Admin saves credentials. APIs never return stored secrets
 - App: Admin sidebar **Administration → Integrations** → `/admin/integrations`
 - Local setup: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md`

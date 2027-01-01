@@ -383,6 +383,7 @@ export function GuruCommandCentreWorkbench({
               <p>OpenAI configured: {providers?.openai_configured ? "yes" : "no"}</p>
               <p>Grok configured: {providers?.grok_configured ? "yes" : "no"}</p>
               <p>Gemini configured: {providers?.gemini_configured ? "yes" : "no"}</p>
+              <p>Configured AI providers: {providers?.configured_providers?.length ? providers.configured_providers.join(", ") : "none"}</p>
               <p>Default provider: {providers?.default_provider ?? "mock"}</p>
               <p>Provider calls: {providers?.live_calls_enabled ? "enabled" : "disabled"}</p>
               <p>Gateway: {gateway ? `${gateway.enabled ? "enabled" : "disabled"} · ${gateway.mode}` : "loading"}</p>

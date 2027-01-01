@@ -23,6 +23,7 @@ export async function POST(request: Request) {
       audioBase64: payload.audio_base64,
       mimeType: payload.mime_type,
       browserTranscript: payload.browser_transcript,
+      languageHint: payload.language_hint,
     }),
   );
 }

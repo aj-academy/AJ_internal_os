@@ -111,9 +111,10 @@ export type GuruProviderStatus = {
   openai_configured: boolean;
   grok_configured: boolean;
   gemini_configured: boolean;
-  default_provider: "openai" | "grok" | "gemini" | "mock";
+  configured_providers: string[];
+  default_provider: string;
   live_calls_enabled: boolean;
-  active_provider: "openai" | "grok" | "gemini" | "mock";
+  active_provider: string;
 };
 
 export type GuruIntentFields = {

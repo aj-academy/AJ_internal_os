@@ -5,8 +5,8 @@ Admin page for provider flags, encrypted configuration, and connection tests. n8
 ## Database setup
 
 1. Confirm the target is the AJ project `urgqnaxzeffgwfnlbixv` and that a recent recoverable backup exists.
-2. After `schema.sql`, run **`AJ_Academy_SB/aj_integrations_schema.sql`**, then **`AJ_Academy_SB/aj_integration_configuration_schema.sql`**.
-3. Confirm tables `aj_integrations`, `aj_integration_runs`, `aj_integration_provider_configs`, and `aj_integration_provider_secrets` exist.
+2. After `schema.sql`, run **`AJ_Academy_SB/aj_integrations_schema.sql`**, then **`AJ_Academy_SB/aj_integration_configuration_schema.sql`**, then **`AJ_Academy_SB/aj_ai_provider_models_schema.sql`**.
+3. Confirm tables `aj_integrations`, `aj_integration_runs`, `aj_integration_provider_configs`, `aj_integration_provider_secrets`, and `aj_ai_usage_events` exist.
 4. Set server-only `AJ_INTEGRATION_SECRETS_KEY` to a 32-byte hex or base64 value. Do not store that key in the database.
 5. Do **not** apply this SQL until production migration is explicitly approved.
 
@@ -21,8 +21,10 @@ Admin page for provider flags, encrypted configuration, and connection tests. n8
 
 - Providers: n8n, Meta Lead Ads, WhatsApp, Email, Website leads, and AI providers.
 - Cards show Configure / Edit Configuration, Save Configuration, Test Connection, and Disconnect.
-- OpenAI, Grok, and Gemini have separate API key, model, and default-provider settings. One paid provider is enough.
-- Connection tests call the provider with a read-only or health request. They do not send messages, import leads, write CRM rows, or trigger n8n workflows.
+- AI providers include Gemini, OpenAI, Grok/xAI, Groq, OpenRouter, Anthropic, DeepSeek, Mistral, NVIDIA NIM, and a custom OpenAI-compatible endpoint. One paid provider is enough.
+- After an API key is saved, Super Admin can fetch the provider's actual model list. Model IDs are not hardcoded.
+- Connection tests report API key validity and model-list retrieval separately from text or audio generation. Billable generation tests require confirmation.
+- Connection tests call the provider with a read-only or health request unless Super Admin confirms a generation test. They do not send messages, import leads, write CRM rows, or trigger n8n workflows.
 - Super Admin only can save, test, or disconnect credentials.
 - Stored secrets are encrypted and masked. The browser never receives the original secret.
 - Statuses: Not configured, Configured, Connected, Connection failed, Disabled.

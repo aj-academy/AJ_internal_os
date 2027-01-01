@@ -1,13 +1,6 @@
 import { trimString } from "@/lib/security/validate";
-import {
-  AI_DEFAULT_PROVIDERS,
-  GEMINI_MODELS,
-  GROK_MODELS,
-  N8N_WORKFLOW_KEYS,
-  OPENAI_MODELS,
-  type IntegrationConfigKey,
-  type N8nWorkflowMapping,
-} from "@/lib/integrations/configCatalog";
+import { isSafeModelId, isAiProviderId, normalizeModelId } from "@/lib/integrations/ai/catalog";
+import { AI_DEFAULT_PROVIDERS, isAiIntegrationConfigKey, N8N_WORKFLOW_KEYS, type IntegrationConfigKey, type N8nWorkflowMapping } from "@/lib/integrations/configCatalog";
 import { assertPublicHostname, assertPublicHttpsUrl, parsePublicHostname, parsePublicHttpsUrl } from "@/lib/integrations/ssrf";
 
 export type PublicConfig = Record<string, unknown>;
@@ -17,6 +10,26 @@ function optionalSecret(value: unknown, max = 400): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
+function parseAiModel(value: unknown): { ok: true; model: string } | { ok: false; error: string } {
+  const model = normalizeModelId(trimString(value, 160));
+  if (!model) return { ok: true, model: "" };
+  if (!isSafeModelId(model)) return { ok: false, error: "Model ID contains unsupported characters." };
+  return { ok: true, model };
+}
+
+function parseAssignment(value: unknown, label: string): { ok: true; assignment: { provider: string; model: string } } | { ok: false; error: string } {
+  if (value == null || value === "") return { ok: true, assignment: { provider: "mock", model: "" } };
+  if (typeof value !== "object" || Array.isArray(value)) return { ok: false, error: `${label} is invalid.` };
+  const row = value as Record<string, unknown>;
+  const provider = trimString(row.provider, 40) || "mock";
+  if (provider !== "mock" && provider !== "browser" && !isAiProviderId(provider)) {
+    return { ok: false, error: `${label} provider is not supported.` };
+  }
+  const model = parseAiModel(row.model);
+  if (!model.ok) return model;
+  return { ok: true, assignment: { provider, model: model.model } };
+}
+
 export function parseConfigWrite(
   configKey: IntegrationConfigKey,
   body: Record<string, unknown>,
@@ -24,45 +37,56 @@ export function parseConfigWrite(
   const secrets: SecretInput = {};
   const publicConfig: PublicConfig = {};
 
-  if (configKey === "openai") {
-    const model = trimString(body.model, 80) || "gpt-4o-mini";
-    if (!(OPENAI_MODELS as readonly string[]).includes(model)) {
-      return { ok: false, error: "Choose a supported OpenAI model." };
+  if (isAiIntegrationConfigKey(configKey)) {
+    const model = parseAiModel(body.model);
+    if (!model.ok) return model;
+    if (model.model) publicConfig.model = model.model;
+    if (body.enabled !== undefined) publicConfig.enabled = body.enabled !== false && body.enabled !== "false";
+    if (configKey === "custom") {
+      const baseUrl = trimString(body.base_url, 300);
+      if (baseUrl) {
+        const parsed = parsePublicHttpsUrl(baseUrl, "Custom API base URL");
+        if (!parsed.ok) return parsed;
+        publicConfig.base_url = parsed.url.toString().replace(/\/$/, "");
+      }
     }
-    publicConfig.model = model;
-    const apiKey = optionalSecret(body.api_key);
-    if (apiKey) secrets.api_key = apiKey;
-    return { ok: true, publicConfig, secrets };
-  }
-
-  if (configKey === "grok") {
-    const model = trimString(body.model, 80) || "grok-2-latest";
-    if (!(GROK_MODELS as readonly string[]).includes(model)) {
-      return { ok: false, error: "Choose a supported Grok model." };
-    }
-    publicConfig.model = model;
-    const apiKey = optionalSecret(body.api_key);
-    if (apiKey) secrets.api_key = apiKey;
-    return { ok: true, publicConfig, secrets };
-  }
-
-  if (configKey === "gemini") {
-    const model = trimString(body.model, 80) || "gemini-2.0-flash";
-    if (!(GEMINI_MODELS as readonly string[]).includes(model)) {
-      return { ok: false, error: "Choose a supported Gemini model." };
-    }
-    publicConfig.model = model;
     const apiKey = optionalSecret(body.api_key);
     if (apiKey) secrets.api_key = apiKey;
     return { ok: true, publicConfig, secrets };
   }
 
   if (configKey === "ai") {
-    const selected = trimString(body.default_provider, 20) || "mock";
+    const selected = trimString(body.default_provider, 40) || "mock";
     if (!(AI_DEFAULT_PROVIDERS as readonly string[]).includes(selected)) {
-      return { ok: false, error: "Default AI provider must be mock, openai, grok, or gemini." };
+      return { ok: false, error: "Default AI provider is not supported." };
     }
     publicConfig.default_provider = selected;
+    for (const [field, label] of [
+      ["conversation", "Conversation model"],
+      ["intent", "Intent model"],
+      ["transcription", "Voice transcription model"],
+      ["speech", "Voice response model"],
+      ["fallback", "Fallback model"],
+    ] as const) {
+      if (body[field] !== undefined) {
+        const parsed = parseAssignment(body[field], label);
+        if (!parsed.ok) return parsed;
+        publicConfig[field] = parsed.assignment;
+      }
+    }
+    for (const field of [
+      "max_output_tokens",
+      "request_timeout_ms",
+      "per_user_rate_limit",
+      "daily_usage_limit",
+      "monthly_usage_limit",
+    ] as const) {
+      if (body[field] !== undefined && body[field] !== "") {
+        const value = Number(body[field]);
+        if (!Number.isFinite(value)) return { ok: false, error: `${field} must be a number.` };
+        publicConfig[field] = value;
+      }
+    }
     return { ok: true, publicConfig, secrets };
   }
 
@@ -159,6 +183,13 @@ export async function validateSavedPublicConfig(
   configKey: IntegrationConfigKey,
   publicConfig: PublicConfig,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (configKey === "custom") {
+    const baseUrl = typeof publicConfig.base_url === "string" ? publicConfig.base_url : "";
+    if (baseUrl) {
+      const parsed = await assertPublicHttpsUrl(baseUrl, "Custom API base URL");
+      if (!parsed.ok) return parsed;
+    }
+  }
   if (configKey === "n8n") {
     const baseUrl = typeof publicConfig.base_url === "string" ? publicConfig.base_url : "";
     if (baseUrl) {
@@ -187,7 +218,10 @@ export async function validateSavedPublicConfig(
 
 export function publicConfigLooksConfigured(configKey: IntegrationConfigKey, publicConfig: PublicConfig, hasSecrets: boolean): boolean {
   if (configKey === "ai") return true;
-  if (configKey === "openai" || configKey === "grok" || configKey === "gemini") return hasSecrets;
+  if (isAiIntegrationConfigKey(configKey)) {
+    if (configKey === "custom") return Boolean(publicConfig.base_url) && hasSecrets;
+    return hasSecrets;
+  }
   if (configKey === "n8n") return Boolean(publicConfig.base_url) && hasSecrets;
   if (configKey === "whatsapp") return Boolean(publicConfig.phone_number_id) && hasSecrets;
   if (configKey === "email") {

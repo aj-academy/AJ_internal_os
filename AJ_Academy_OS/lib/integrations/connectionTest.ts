@@ -1,4 +1,7 @@
 import nodemailer from "nodemailer";
+import { testAiProviderConnection } from "@/lib/integrations/ai/connection";
+import { isAiProviderId } from "@/lib/integrations/ai/catalog";
+import { setAiFetchForTests } from "@/lib/integrations/ai/http";
 import { listProviderConfigs, readProviderSecrets } from "@/lib/integrations/configStore";
 import type { IntegrationConfigKey } from "@/lib/integrations/configCatalog";
 import { fetchPublicHttps, parsePublicHttpsUrl, PINNED_PROVIDER_HOSTS } from "@/lib/integrations/ssrf";
@@ -16,6 +19,7 @@ let smtpVerifyOverride: (() => Promise<void>) | null = null;
 
 export function setConnectionTestFetchForTests(next: FetchLike | null) {
   fetchOverride = next;
+  setAiFetchForTests(next);
 }
 
 export function setSmtpVerifyForTests(next: (() => Promise<void>) | null) {
@@ -41,16 +45,6 @@ function ok(message: string): ConnectionTestResult {
   return { ok: true, live_execution: false, message };
 }
 
-function modelListed(payload: unknown, model: string, provider: "openai" | "gemini"): boolean {
-  if (!payload || typeof payload !== "object") return false;
-  if (provider === "gemini") {
-    const models = (payload as { models?: Array<{ name?: string }> }).models ?? [];
-    return models.some((item) => item.name === model || item.name === `models/${model}`);
-  }
-  const data = (payload as { data?: Array<{ id?: string }> }).data ?? [];
-  return data.some((item) => item.id === model);
-}
-
 export async function testProviderConnection(configKey: IntegrationConfigKey): Promise<ConnectionTestResult> {
   const configs = await listProviderConfigs();
   const current = configs.find((row) => row.config_key === configKey);
@@ -61,46 +55,9 @@ export async function testProviderConnection(configKey: IntegrationConfigKey): P
     return ok("Default AI provider setting saved. Live Command Centre calls stay disabled until explicitly enabled.");
   }
 
-  if (configKey === "openai") {
-    const apiKey = secrets.api_key;
-    if (!apiKey) return fail("Save an OpenAI API key before testing.");
-    const response = await safeFetch(`https://${PINNED_PROVIDER_HOSTS.openai}/v1/models`, {
-      headers: { authorization: `Bearer ${apiKey}` },
-    });
-    if (!response.ok) return fail(`OpenAI connection failed (${response.status}).`);
-    const model = typeof publicConfig.model === "string" ? publicConfig.model : "gpt-4o-mini";
-    const payload = await response.json().catch(() => null);
-    const models = payload && typeof payload === "object" ? (payload as { data?: unknown[] }).data : null;
-    if (Array.isArray(models) && models.length > 0 && !modelListed(payload, model, "openai")) {
-      return fail(`OpenAI connected, but model ${model} is not available to this key.`);
-    }
-    return ok("OpenAI connection succeeded. No completion or CRM write was executed.");
-  }
-
-  if (configKey === "grok") {
-    const apiKey = secrets.api_key;
-    if (!apiKey) return fail("Save a Grok API key before testing.");
-    const response = await safeFetch(`https://${PINNED_PROVIDER_HOSTS.grok}/v1/models`, {
-      headers: { authorization: `Bearer ${apiKey}` },
-    });
-    if (!response.ok) return fail(`Grok connection failed (${response.status}).`);
-    return ok("Grok connection succeeded. No completion or CRM write was executed.");
-  }
-
-  if (configKey === "gemini") {
-    const apiKey = secrets.api_key;
-    if (!apiKey) return fail("Save a Gemini API key before testing.");
-    const response = await safeFetch(`https://${PINNED_PROVIDER_HOSTS.gemini}/v1beta/models`, {
-      headers: { "x-goog-api-key": apiKey },
-    });
-    if (!response.ok) return fail(`Gemini connection failed (${response.status}).`);
-    const model = typeof publicConfig.model === "string" ? publicConfig.model : "gemini-2.0-flash";
-    const payload = await response.json().catch(() => null);
-    const models = payload && typeof payload === "object" ? (payload as { models?: unknown[] }).models : null;
-    if (Array.isArray(models) && models.length > 0 && !modelListed(payload, model, "gemini")) {
-      return fail(`Gemini connected, but model ${model} is not available to this key.`);
-    }
-    return ok("Gemini connection succeeded. No completion or CRM write was executed.");
+  if (isAiProviderId(configKey)) {
+    const result = await testAiProviderConnection(configKey);
+    return { ok: result.ok, live_execution: false, message: result.message };
   }
 
   if (configKey === "n8n") {

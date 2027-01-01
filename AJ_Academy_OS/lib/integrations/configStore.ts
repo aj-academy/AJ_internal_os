@@ -134,20 +134,37 @@ export async function listProviderConfigs(): Promise<StoredProviderConfig[]> {
     .eq("brand", "aj");
   if (secretError) throw new Error(secretError.message);
   const maskMap = new Map((secrets ?? []).map((row) => [String(row.config_key), asMasks(row.masks)]));
-  return (configs ?? []).map((row) => {
-    const key = row.config_key as IntegrationConfigKey;
-    const masks = maskMap.get(key) ?? {};
-    return {
+  const listed = (configs ?? [])
+    .filter((row) => (INTEGRATION_CONFIG_KEYS as readonly string[]).includes(String(row.config_key)))
+    .map((row) => {
+      const key = row.config_key as IntegrationConfigKey;
+      const masks = maskMap.get(key) ?? {};
+      return {
+        config_key: key,
+        public_config: asPublicConfig(row.public_config),
+        connection_status: asStatus(row.connection_status),
+        last_test_at: typeof row.last_test_at === "string" ? row.last_test_at : null,
+        last_test_status: typeof row.last_test_status === "string" ? row.last_test_status : null,
+        last_test_error: typeof row.last_test_error === "string" ? row.last_test_error : null,
+        masks,
+        has_secrets: Object.keys(masks).length > 0,
+      };
+    });
+  const present = new Set(listed.map((row) => row.config_key));
+  for (const key of INTEGRATION_CONFIG_KEYS) {
+    if (present.has(key)) continue;
+    listed.push({
       config_key: key,
-      public_config: asPublicConfig(row.public_config),
-      connection_status: asStatus(row.connection_status),
-      last_test_at: typeof row.last_test_at === "string" ? row.last_test_at : null,
-      last_test_status: typeof row.last_test_status === "string" ? row.last_test_status : null,
-      last_test_error: typeof row.last_test_error === "string" ? row.last_test_error : null,
-      masks,
-      has_secrets: Object.keys(masks).length > 0,
-    };
-  });
+      public_config: key === "ai" ? { default_provider: "mock" } : {},
+      connection_status: "not_configured",
+      last_test_at: null,
+      last_test_status: null,
+      last_test_error: null,
+      masks: {},
+      has_secrets: false,
+    });
+  }
+  return listed;
 }
 
 export async function readProviderSecrets(configKey: IntegrationConfigKey): Promise<Record<string, string>> {
@@ -320,7 +337,7 @@ export function displayStatusForProvider(input: {
   if (!input.enabled) return "disabled";
   const related =
     input.provider === "ai"
-      ? input.configs.filter((row) => row.config_key === "openai" || row.config_key === "grok" || row.config_key === "gemini" || row.config_key === "ai")
+      ? input.configs.filter((row) => row.config_key === "ai" || row.config_key === "openai" || row.config_key === "grok" || row.config_key === "gemini" || row.config_key === "groq" || row.config_key === "openrouter" || row.config_key === "anthropic" || row.config_key === "deepseek" || row.config_key === "mistral" || row.config_key === "nvidia" || row.config_key === "custom")
       : input.configs.filter((row) => row.config_key === input.provider);
   if (related.some((row) => row.connection_status === "connected")) return "connected";
   if (related.some((row) => row.connection_status === "connection_failed")) return "connection_failed";
