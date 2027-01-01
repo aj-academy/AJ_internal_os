@@ -85,6 +85,9 @@ export async function PATCH(request: Request) {
   if (!isIntegrationProvider(record.provider)) {
     return NextResponse.json({ error: "Unknown provider." }, { status: 400 });
   }
+  if (record.provider === "ai" && (session.profile.role || "").trim().toLowerCase() !== "super_admin") {
+    return NextResponse.json({ error: "Super Admin access is required to enable or disable AI providers." }, { status: 403 });
+  }
 
   const hasEnabled = typeof record.enabled === "boolean";
   const hasPaused = typeof record.paused === "boolean";
@@ -129,6 +132,7 @@ export async function PATCH(request: Request) {
 
   const nextEnabled = hasEnabled ? Boolean(record.enabled) : currentMapped.enabled;
   let nextPaused = hasPaused ? Boolean(record.paused) : currentMapped.paused;
+  if (record.provider === "ai" && nextEnabled) nextPaused = false;
   if (!nextEnabled) nextPaused = false;
   if (nextPaused && !nextEnabled) {
     return NextResponse.json({ error: "Enable the provider before pausing it." }, { status: 400 });

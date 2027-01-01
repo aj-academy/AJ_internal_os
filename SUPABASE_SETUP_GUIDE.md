@@ -524,7 +524,7 @@ Run **`aj_guru_command_centre_schema.sql`** after `aj_guru_knowledge_schema.sql`
 - Action and execution writes are limited to the guarded server-side `service_role`
 - Approval decisions use `aj_guru_command_decide_action`, which is atomic, idempotent, and executable only by `service_role`
 - `aj_guru_command_release_fixes_schema.sql` adds persistent n8n workflow idempotency claims, executable only by `service_role`
-- Provider calls stay disabled until credentials are configured, Super Admin enables the live AI pilot, and `GURU_LIVE_PROVIDER_CALLS=true`. The pilot does not enable CRM writes or outbound messages.
+- Provider calls stay disabled until the parent AI integration is enabled, credentials are configured, Super Admin enables the live AI pilot, and `GURU_LIVE_PROVIDER_CALLS=true`. Super Admin enables AI Providers from the Integrations drawer. The pilot does not enable CRM writes or outbound messages. No extra SQL is required for this activation control.
 - Human approval is required before external communication, CRM writes, or n8n workflow execution; this phase records dry-runs only
 - App: Admin sidebar **Company Resources → GURU AI – Command Centre** → `/admin/guru/command-center`
 - Employees: **GURU AI** → `/employee/guru` for role-limited chat, click-to-record voice, and attachments
@@ -542,7 +542,7 @@ Run **`aj_integrations_schema.sql`** after `schema.sql`. Confirm a recoverable b
 - Then run **`aj_ai_provider_models_schema.sql`** to add the remaining AI provider rows and usage tracking. Existing saved Gemini, OpenAI, and Grok credentials are preserved
 - Super Admin saves credentials. APIs never return stored secrets
 - App: Admin sidebar **Administration → Integrations** → `/admin/integrations`
-- The Integrations page is a card dashboard. Connect or Manage opens a drawer. Advanced Settings and Activity History are separate sections. This UI change needs no extra SQL.
+- The Integrations page is a card dashboard. Connect or Manage opens a drawer. Super Admin enables or disables parent AI Providers from that drawer with the existing guarded PATCH API. Advanced Settings and Activity History are separate sections. This UI change needs no extra SQL.
 - Local setup: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_SETUP.md`
 - Release checklist: `AJ_Academy_OS/docs/GURU_INTEGRATIONS_RELEASE_CHECKLIST.md`
 - Test verification: `AJ_Academy_OS/docs/GURU_TEST_VERIFICATION.md`

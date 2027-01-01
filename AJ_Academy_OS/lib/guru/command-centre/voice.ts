@@ -4,6 +4,7 @@ import { readCachedModels, readModelVerifications } from "@/lib/integrations/ai/
 import { pickPreferredGeminiTranscriptionModel } from "@/lib/integrations/ai/models";
 import { speakAiText, transcribeAiAudio } from "@/lib/integrations/ai/generate";
 import { completeGuruPrompt, getGuruProviderStatus } from "@/lib/guru/command-centre/providers";
+import { liveAiBlockReason, transcriptionBlockedMessage } from "@/lib/integrations/ai/activation";
 import { listProviderConfigs } from "@/lib/integrations/configStore";
 import { getCachedGuruRuntimeSecrets, hydrateIntegrationRuntimeSecrets } from "@/lib/integrations/runtimeSecrets";
 import { assertAiUsageAllowed, recordAiUsage } from "@/lib/integrations/ai/usage";
@@ -182,17 +183,20 @@ export async function transcribeVoice(input: {
       mocked: true,
       provider: "mock",
       language_hint: languageHint,
-      error: "Live AI transcription is off until the Super Admin pilot is approved. You can type the message, or use the labelled browser fallback.",
+      error: transcriptionBlockedMessage(input.actorRole),
       code: "live_disabled",
     };
   }
   if (audio) {
+    const reason = liveAiBlockReason(input.actorRole);
     return {
       text: "",
       mocked: true,
       provider: "mock",
       language_hint: languageHint,
-      error: "Transcription failed. The assigned model is not ready for audio, or the provider did not return text.",
+      error: reason
+        ? `${reason} You can type the message, or use the labelled browser fallback.`
+        : "Transcription failed. The assigned model is not ready for audio, or the provider did not return text.",
       code: "transcription_failed",
     };
   }

@@ -599,7 +599,12 @@ export function GuruCommandCentreWorkbench({
               <p>Default provider: {providers?.default_provider ?? "mock"}</p>
               <p>Configured AI providers: {providers?.configured_providers?.join(", ") || "none"}</p>
               <p>Provider calls: {providers?.live_calls_enabled ? "enabled" : "disabled"}</p>
+              <p>AI integration enabled: {providers?.ai_activation?.ai_integration_enabled ? "yes" : "no"}</p>
+              <p>Gemini connected: {providers?.ai_activation?.gemini_connected ? "yes" : "no"}</p>
+              <p>Conversation model ready: {providers?.ai_activation?.conversation_model_ready ? "yes" : "no"}</p>
+              <p>Transcription model ready: {providers?.ai_activation?.transcription_model_ready ? "yes" : "no"}</p>
               <p>Live AI pilot: {providers?.live_ai_pilot_enabled ? "on" : "off"}</p>
+              {providers?.live_block_reason ? <p>Live AI blocked: {providers.live_block_reason}</p> : null}
               <p>Gateway: {gateway ? `${gateway.enabled ? "enabled" : "disabled"} · ${gateway.mode}` : "unavailable"}</p>
               <p>Live CRM writes: {gateway?.live_writes ? "on" : "off"}</p>
               <p>Outbound automation: {gateway?.outbound_automation ? "on" : "off"}</p>

@@ -60,10 +60,14 @@ export async function POST(request: Request) {
       return NextResponse.json(result, { status: result.ok ? 200 : 400 });
     }
     if (action === "text_generation" || action === "audio_transcription" || action === "voice_output") {
+      const audioBase64 = typeof payload.audio_base64 === "string" ? payload.audio_base64 : "";
+      const audio = audioBase64 ? Buffer.from(audioBase64.includes(",") ? audioBase64.slice(audioBase64.indexOf(",") + 1) : audioBase64, "base64") : undefined;
       const result = await runBillableAiTest({
         provider: payload.config_key,
         kind: action,
         confirmBillable: payload.confirm_billable === true,
+        audio: audio && audio.length > 44 ? audio : undefined,
+        mimeType: typeof payload.mime_type === "string" ? payload.mime_type : undefined,
       });
       return NextResponse.json(result, { status: result.ok ? 200 : 400 });
     }
