@@ -318,6 +318,9 @@ describe("Integration configuration security", () => {
     const denied = await runBillableAiTest({ provider: "openai", kind: "text_generation", confirmBillable: false });
     assert.equal(denied.ok, false);
     assert.match(denied.message, /Confirm the billable/i);
+    const audioDenied = await runBillableAiTest({ provider: "gemini", kind: "audio_transcription", confirmBillable: false });
+    assert.equal(audioDenied.ok, false);
+    assert.match(audioDenied.message, /Confirm the billable/i);
     const caps = capabilitiesFromProviderMetadata({ id: "plain-model" });
     assert.equal(caps.text_generation, "unverified");
     assert.equal(caps.speech_to_text, "unverified");
@@ -368,5 +371,13 @@ describe("Integration configuration security", () => {
     const limited = await testProviderConnection("anthropic");
     assert.equal(limited.ok, false);
     assert.match(limited.message, /Rate limit/i);
+  });
+
+  test("AI activation PATCH is Super Admin only and does not rewrite credentials", () => {
+    const patchRoute = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../app/api/admin/integrations/route.ts"), "utf8");
+    assert.match(patchRoute, /Super Admin access is required to enable or disable AI providers/);
+    assert.match(patchRoute, /record.provider === "ai" && nextEnabled/);
+    assert.match(patchRoute, /Provider secrets cannot be saved from this screen/);
+    assert.match(patchRoute, /"api_key" in record/);
   });
 });

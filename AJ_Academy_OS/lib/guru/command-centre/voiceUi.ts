@@ -28,7 +28,7 @@ export const VOICE_ERROR_MESSAGES = {
   silent_audio: "The recording was silent. Speak closer to the microphone, then try again.",
   no_speech: "No speech was recognised. You can type or edit the message.",
   transcription_failed: "Transcription failed. You can type or edit the message.",
-  live_disabled: "Live AI transcription is off until the Super Admin pilot is approved. You can type the message, or use the labelled browser fallback.",
+  live_disabled: "Live AI transcription is blocked. The server will report the missing requirement. You can type the message, or use the labelled browser fallback.",
   network: "The transcription request failed. Check the network and try again.",
   too_long: "The recording is too long. Finish within 90 seconds, then send.",
 } as const;

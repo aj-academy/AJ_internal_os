@@ -331,6 +331,7 @@ export function IntegrationsWorkbench() {
         {openCard === "ai" ? (
           <AiProvidersPanel
             configs={configs}
+            aiIntegration={integrationMap.get("ai")}
             canConfigure={canConfigure}
             onReload={loadIntegrations}
             onMessage={showMessage}
