@@ -112,6 +112,9 @@ describe("GURU multilingual intelligence", () => {
     process.env.GURU_LIVE_PROVIDER_CALLS = "true";
     await hydrateIntegrationRuntimeSecrets();
     assert.equal(getGuruProviderStatus().live_calls_enabled, true);
+    assert.equal(getGuruProviderStatus("super_admin").live_calls_enabled, true);
+    assert.equal(getGuruProviderStatus("admin").live_calls_enabled, false);
+    assert.equal(getGuruProviderStatus("employee").live_calls_enabled, false);
     assert.equal(getGuruProviderStatus().live_writes_enabled, false);
   });
 

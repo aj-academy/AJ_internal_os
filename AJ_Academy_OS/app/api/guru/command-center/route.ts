@@ -34,7 +34,7 @@ export async function GET(request: Request) {
     const sessions = await listCommandCentreSessions(actor);
     const turn = sessionId ? await loadCommandCentreSession(sessionId, actor) : null;
     if (sessionId && !turn) return NextResponse.json({ error: "Command session not found." }, { status: 404 });
-    return NextResponse.json({ ...commandCentreBootstrap(), sessions, ...(sessionId ? { turn } : {}) });
+    return NextResponse.json({ ...commandCentreBootstrap(actor.role), sessions, ...(sessionId ? { turn } : {}) });
   } catch (error) {
     return jsonError(error, "Could not load GURU.");
   }
@@ -61,7 +61,7 @@ export async function POST(request: Request) {
       attachmentSummary: payload.attachment_summary,
     });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
-    return NextResponse.json({ ...commandCentreBootstrap(), turn: result.turn });
+    return NextResponse.json({ ...commandCentreBootstrap(session.profile.role || "employee"), turn: result.turn });
   } catch (error) {
     return jsonError(error, "Could not process the command.");
   }

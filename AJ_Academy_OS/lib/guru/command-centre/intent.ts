@@ -20,6 +20,7 @@ export type IntentContext = {
   pending?: GuruIntentResult | null;
   history?: string;
   userId?: string;
+  actorRole?: string;
 };
 
 export function requiredFieldsFor(action: GuruCommandCapability): string[] {
@@ -206,6 +207,7 @@ export async function detectIntent(command: string, role: string, context?: Inte
   const completion = await completeGuruPrompt(prompt, JSON.stringify({ kind: semantic.kind, action: fallback.action, company: fallback.company }), true, context?.userId ?? "system", {
     jsonSchema: GURU_INTENT_JSON_SCHEMA,
     system: GURU_INTENT_INSTRUCTIONS,
+    actorRole: context?.actorRole ?? role,
   });
   if (completion.mocked) return fallback;
   const parsed = parseJsonIntent(completion.text);

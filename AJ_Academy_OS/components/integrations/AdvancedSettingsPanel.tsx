@@ -359,8 +359,9 @@ export function AdvancedSettingsPanel(props: {
 
       <Section title="Live AI pilot" defaultOpen>
         <p className="text-xs text-[#6b5d4d]">
-          Super Admin can enable live conversation and transcription after review. This does not enable CRM writes,
-          WhatsApp sending, email sending, or n8n execution. The selected provider is never changed silently.
+          Super Admin can enable live Gemini conversation and transcription after review. During this pilot, only Super
+          Admin sessions use live AI. This does not enable CRM writes, WhatsApp sending, email sending, or n8n execution.
+          The selected provider is never changed silently.
         </p>
         <label className="flex items-center gap-2 text-sm text-[#3d3428]">
           <input

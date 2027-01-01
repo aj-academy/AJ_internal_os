@@ -16,7 +16,7 @@ export async function POST(request: Request) {
   }
   const payload = (body ?? {}) as Record<string, unknown>;
   if (payload.mode === "speak") {
-    return NextResponse.json(await speakVoice(typeof payload.text === "string" ? payload.text : ""));
+    return NextResponse.json(await speakVoice(typeof payload.text === "string" ? payload.text : "", session.profile?.role));
   }
   return NextResponse.json(
     await transcribeVoice({
@@ -26,6 +26,7 @@ export async function POST(request: Request) {
       languageHint: payload.language_hint,
       allowBrowserFallback: payload.allow_browser_fallback,
       userId: session.user.id,
+      actorRole: session.profile?.role,
     }),
   );
 }

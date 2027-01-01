@@ -5,6 +5,7 @@ import type { AiAssignment, AiProviderId } from "@/lib/integrations/ai/types";
 import { hydrateIntegrationRuntimeSecrets, getCachedGuruRuntimeSecrets } from "@/lib/integrations/runtimeSecrets";
 import type { GuruProviderStatus } from "@/types/guru-command-centre";
 import { GURU_MASTER_INSTRUCTIONS } from "@/lib/guru/command-centre/masterInstructions";
+import { isSuperAdminRole } from "@/lib/guru/command-centre/permissions";
 
 function readEnv(name: string): string {
   return (process.env[name] || "").trim();
@@ -26,12 +27,12 @@ export function liveAiPilotAllowed(): boolean {
   return runtime.liveAiPilotEnabled && liveProviderCallsAllowed();
 }
 
-export function getGuruProviderStatus(): GuruProviderStatus {
+export function getGuruProviderStatus(actorRole?: string | null): GuruProviderStatus {
   const runtime = getCachedGuruRuntimeSecrets();
   const conversation = runtime.conversation.provider === "mock" ? runtime.defaultProvider : runtime.conversation.provider;
   const selectedReady = isAiProviderId(conversation) ? assignmentReady({ provider: conversation, model: runtime.conversation.model || runtime.providers[conversation].model }) : false;
-  const live_calls_enabled =
-    runtime.aiEnabled && conversation !== "mock" && selectedReady && liveAiPilotAllowed();
+  const pilotReady = runtime.aiEnabled && conversation !== "mock" && selectedReady && liveAiPilotAllowed();
+  const live_calls_enabled = Boolean(pilotReady && (actorRole == null || isSuperAdminRole(actorRole)));
   return {
     openai_configured: Boolean(runtime.openaiKey),
     grok_configured: Boolean(runtime.grokKey),
@@ -99,11 +100,11 @@ export async function completeGuruPrompt(
   mockText: string,
   json = false,
   userId = "system",
-  options?: { jsonSchema?: Record<string, unknown>; system?: string },
+  options?: { jsonSchema?: Record<string, unknown>; system?: string; actorRole?: string | null },
 ): Promise<ProviderResult> {
   await hydrateIntegrationRuntimeSecrets();
   const runtime = getCachedGuruRuntimeSecrets();
-  const status = getGuruProviderStatus();
+  const status = getGuruProviderStatus(options?.actorRole ?? "");
   if (!status.live_calls_enabled) {
     return { text: mockText, mocked: true, provider: "mock" };
   }

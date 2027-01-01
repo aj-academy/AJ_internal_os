@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   const session = await requireActiveAdminApi();
-  if (session.response || !session.user) return session.response!;
+  if (session.response || !session.user || !session.profile) return session.response!;
 
   let body: unknown;
   try {
@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   }
   const payload = (body ?? {}) as Record<string, unknown>;
   if (payload.mode === "speak") {
-    const speech = await speakVoice(typeof payload.text === "string" ? payload.text : "");
+    const speech = await speakVoice(typeof payload.text === "string" ? payload.text : "", session.profile.role);
     return NextResponse.json(speech);
   }
   const transcript = await transcribeVoice({
@@ -27,6 +27,7 @@ export async function POST(request: Request) {
     languageHint: payload.language_hint,
     allowBrowserFallback: payload.allow_browser_fallback,
     userId: session.user.id,
+    actorRole: session.profile.role,
   });
   return NextResponse.json(transcript);
 }

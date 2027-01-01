@@ -159,7 +159,7 @@ export async function submitCommand(input: {
   const semantic = classifySemantically(spoken, pending?.action);
   const conversational = !pending && (isConversationalCommand(spoken) || semantic.kind === "conversation");
   const history = memoryDigest(memory);
-  const intent = conversational ? null : await detectIntent(spoken, role, { actor, pending, history, userId: input.actorId || "system" });
+  const intent = conversational ? null : await detectIntent(spoken, role, { actor, pending, history, userId: input.actorId || "system", actorRole: role });
   if (intent?.company === "bb") {
     return { ok: false, status: 403, error: bbUnavailableMessage() };
   }
@@ -200,7 +200,7 @@ export async function submitCommand(input: {
     intent?.clarification ? `Mock result. ${intent.clarification}` : mock.reply,
     false,
     input.actorId || "system",
-    { system: GURU_MASTER_INSTRUCTIONS },
+    { system: GURU_MASTER_INSTRUCTIONS, actorRole: role },
   );
   const reply = intent?.clarification
     ? completion.mocked
@@ -360,8 +360,8 @@ export async function decideCommandAction(input: {
   return { ok: true, turn };
 }
 
-export function commandCentreBootstrap() {
-  const providers = getGuruProviderStatus();
+export function commandCentreBootstrap(actorRole?: string | null) {
+  const providers = getGuruProviderStatus(actorRole);
   const n8n = getCachedN8nRuntimeConfig();
   return {
     brand: "aj" as const,

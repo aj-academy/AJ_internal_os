@@ -153,4 +153,5 @@ Do not deploy live paid calls until this list is reviewed.
 10. Confirm employees still cannot approve actions or see unassigned CRM records.
 11. Confirm WhatsApp, email, CRM writes, and n8n stay dry-run.
 12. Only after Super Admin approval: set `GURU_LIVE_PROVIDER_CALLS=true` and enable the pilot flag.
-13. Do not change the selected conversation provider as part of enabling the pilot.
+13. During the pilot, only Super Admin sessions use live conversation and transcription. Admin and employee sessions stay mocked.
+14. Do not change the selected conversation provider as part of enabling the pilot. Prefer the existing Gemini configuration.

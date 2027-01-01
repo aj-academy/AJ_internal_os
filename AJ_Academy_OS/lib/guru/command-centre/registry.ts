@@ -1,4 +1,4 @@
-import type { GuruCapabilityDefinition, GuruCommandCapability } from "@/types/guru-command-centre";
+import type { GuruCapabilityDefinition } from "@/types/guru-command-centre";
 import { classifySemantically } from "@/lib/guru/command-centre/semanticIntent";
 
 export const GURU_CAPABILITY_REGISTRY: GuruCapabilityDefinition[] = [

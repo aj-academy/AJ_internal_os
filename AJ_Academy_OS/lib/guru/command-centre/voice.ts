@@ -96,6 +96,7 @@ export async function transcribeVoice(input: {
   languageHint?: unknown;
   allowBrowserFallback?: unknown;
   userId?: string;
+  actorRole?: string | null;
 }): Promise<VoiceTranscript> {
   await hydrateIntegrationRuntimeSecrets();
   const browserTranscript = typeof input.browserTranscript === "string" ? input.browserTranscript.trim() : "";
@@ -103,7 +104,7 @@ export async function transcribeVoice(input: {
   const allowBrowserFallback = input.allowBrowserFallback === true || Boolean(browserTranscript);
   const audio = decodeAudioPayload(input.audioBase64);
   const mimeType = typeof input.mimeType === "string" ? input.mimeType : "audio/wav";
-  const status = getGuruProviderStatus();
+  const status = getGuruProviderStatus(input.actorRole ?? "");
   const runtime = getCachedGuruRuntimeSecrets();
 
   if (status.live_calls_enabled && audio) {
@@ -205,9 +206,9 @@ export async function transcribeVoice(input: {
   };
 }
 
-export async function speakVoice(text: string): Promise<VoiceSpeech> {
+export async function speakVoice(text: string, actorRole?: string | null): Promise<VoiceSpeech> {
   await hydrateIntegrationRuntimeSecrets();
-  const status = getGuruProviderStatus();
+  const status = getGuruProviderStatus(actorRole ?? "");
   const runtime = getCachedGuruRuntimeSecrets();
   const clean = text.trim().slice(0, 2000);
   if (!clean) return { audio_base64: null, mime_type: null, mocked: true, provider: "mock", text: "" };
@@ -239,6 +240,6 @@ export async function speakVoice(text: string): Promise<VoiceSpeech> {
     }
   }
 
-  await completeGuruPrompt("noop", "noop");
+  await completeGuruPrompt("noop", "noop", false, "system", { actorRole });
   return { audio_base64: null, mime_type: null, mocked: true, provider: "browser", text: clean };
 }
