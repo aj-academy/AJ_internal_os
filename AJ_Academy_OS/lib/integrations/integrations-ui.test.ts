@@ -33,6 +33,16 @@ describe("Integrations dashboard UI", () => {
     assert.match(panel, /AI_PROVIDER_DROPDOWN_ORDER/);
     assert.match(panel, /Fetch \/ Refresh Models/);
     assert.match(panel, /Set as Default Provider/);
+    assert.match(panel, /Enable AI Providers/);
+    assert.match(panel, /Disable AI Providers/);
+    assert.match(panel, /AI integration enabled/);
+    assert.match(panel, /Gemini connected/);
+    assert.match(panel, /Conversation model ready/);
+    assert.match(panel, /Transcription model ready/);
+    assert.match(panel, /Live AI pilot approved/);
+    assert.match(panel, /provider: "ai", enabled, paused: false/);
+    assert.match(panel, /Verify Gemini 2.5 Flash audio transcription/);
+    assert.match(panel, /confirm\("This Gemini audio transcription test may be billed/);
     assert.doesNotMatch(panel, /AI_PROVIDER_IDS\.map\(\(provider\) => \{[\s\S]*API key/);
     assert.doesNotMatch(workbench, /config\/models/);
     assert.doesNotMatch(panel, /useEffect/);

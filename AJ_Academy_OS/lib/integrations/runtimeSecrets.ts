@@ -49,6 +49,7 @@ export type N8nRuntimeConfig = {
 
 let guruCache: GuruRuntimeSecrets | null = null;
 let n8nSigningSecret = "";
+let testAiFlags: { enabled: boolean; paused: boolean } | null = null;
 let n8nRuntime: N8nRuntimeConfig = {
   baseUrl: "",
   callbackPath: "/api/v1/integrations/n8n/callback",
@@ -91,10 +92,14 @@ function emptyProviders(): Record<AiProviderId, AiRuntimeProvider> {
   ) as Record<AiProviderId, AiRuntimeProvider>;
 }
 
+export function setAiIntegrationFlagsForTests(flags: { enabled: boolean; paused: boolean } | null) {
+  testAiFlags = flags;
+}
+
 async function readIntegrationFlags(): Promise<Record<string, { enabled: boolean; paused: boolean }>> {
   if (isIntegrationConfigMemoryEnabled()) {
     return {
-      ai: { enabled: true, paused: false },
+      ai: testAiFlags ?? { enabled: true, paused: false },
       n8n: { enabled: true, paused: false },
     };
   }
@@ -272,6 +277,7 @@ export function getCachedN8nRuntimeConfig(): N8nRuntimeConfig {
 export function resetIntegrationRuntimeSecretsForTests() {
   guruCache = null;
   n8nSigningSecret = "";
+  testAiFlags = null;
   n8nRuntime = {
     baseUrl: "",
     callbackPath: "/api/v1/integrations/n8n/callback",

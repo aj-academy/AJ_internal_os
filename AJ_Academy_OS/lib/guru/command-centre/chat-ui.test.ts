@@ -101,7 +101,8 @@ describe("GURU conversational UI helpers", () => {
     });
     assert.equal(transcript.text, "");
     assert.equal(transcript.code, "live_disabled");
-    assert.match(transcript.error ?? "", /live AI transcription is off/i);
+    assert.match(transcript.error ?? "", /No default AI provider is selected|Gemini is not connected|conversation model is not ready|live AI pilot is not approved|AI Providers are disabled|GURU_LIVE_PROVIDER_CALLS/i);
+    assert.doesNotMatch(transcript.error ?? "", /until the Super Admin pilot is approved/i);
   });
 
   test("browser transcript is only a labelled fallback when live transcription is off", async () => {

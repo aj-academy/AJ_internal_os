@@ -12,8 +12,10 @@ import {
   selectClass,
   type ProviderConfig,
 } from "@/components/integrations/integrationUi";
-import { AI_PROVIDER_DEFINITIONS, AI_PROVIDER_LABELS } from "@/lib/integrations/ai/catalog";
+import { AI_PROVIDER_DEFINITIONS, AI_PROVIDER_LABELS, isAiProviderId } from "@/lib/integrations/ai/catalog";
 import type { AiProviderId, DiscoveredModel } from "@/lib/integrations/ai/types";
+import { geminiModelLikelySupportsAudio } from "@/lib/integrations/ai/models";
+import type { IntegrationRecord } from "@/types/integrations";
 
 function asModels(value: unknown): DiscoveredModel[] {
   return Array.isArray(value) ? (value as DiscoveredModel[]) : [];
@@ -21,6 +23,7 @@ function asModels(value: unknown): DiscoveredModel[] {
 
 export function AiProvidersPanel(props: {
   configs: ProviderConfig[];
+  aiIntegration?: IntegrationRecord;
   canConfigure: boolean;
   onReload: () => Promise<void>;
   onMessage: (kind: "error" | "success", text: string) => void;
@@ -179,9 +182,110 @@ export function AiProvidersPanel(props: {
   };
 
   const selectedCached = asModels(current?.public_config.models_cache).find((item) => item.id === selectedModel);
+  const gemini = configMap.get("gemini");
+  const geminiModel = asString(gemini?.public_config.model);
+  const defaultConfig = isAiProviderId(defaultProvider) ? configMap.get(defaultProvider) : undefined;
+  const defaultModel = asString(defaultConfig?.public_config.model);
+  const conversationReady = Boolean(
+    defaultConfig?.has_secrets && defaultModel && defaultConfig.public_config.enabled !== false,
+  );
+  const transcriptionReady = Boolean(
+    gemini?.has_secrets && geminiModel && geminiModelLikelySupportsAudio(geminiModel) && gemini.public_config.enabled !== false,
+  );
+  const aiEnabled = Boolean(props.aiIntegration?.enabled) && !props.aiIntegration?.paused;
+  const geminiConnected =
+    gemini?.connection_status === "connected" || gemini?.last_test_status === "success" || Boolean(gemini?.has_secrets && gemini.connection_status !== "connection_failed" && gemini.connection_status !== "not_configured");
+  const pilotApproved = ai?.public_config.live_ai_pilot_enabled === true || ai?.public_config.live_ai_pilot_enabled === "true";
+
+  const patchAiEnabled = async (enabled: boolean) => {
+    setBusy(enabled ? "enable-ai" : "disable-ai");
+    const res = await fetch("/api/admin/integrations", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "ai", enabled, paused: false }),
+    });
+    const payload = (await res.json()) as { error?: string };
+    setBusy(null);
+    if (!res.ok) {
+      props.onMessage("error", payload.error ?? "Could not update AI Providers.");
+      return;
+    }
+    props.onMessage("success", enabled ? "AI Providers are enabled." : "AI Providers are disabled.");
+    await props.onReload();
+  };
+
+  const verifyGeminiAudio = async () => {
+    if (!window.confirm("This Gemini audio transcription test may be billed. Continue?")) return;
+    setBusy("audio");
+    const res = await fetch("/api/admin/integrations/config/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ config_key: "gemini", action: "audio_transcription", confirm_billable: true }),
+    });
+    const payload = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+    setBusy(null);
+    if (!res.ok || payload.ok === false) {
+      props.onMessage("error", payload.message ?? payload.error ?? "Gemini audio transcription test failed.");
+      await props.onReload();
+      return;
+    }
+    props.onMessage("success", payload.message ?? "Gemini audio transcription verified.");
+    await props.onReload();
+  };
 
   return (
     <div className="space-y-4">
+      <div className="space-y-3 rounded-xl border border-[#c9a227] bg-[#fff8e8] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-sm font-semibold text-[#3d3428]">AI Providers</p>
+            <p className="text-xs text-[#6b5d4d]">
+              Enabling this parent integration is required before live GURU conversation and transcription can run.
+              Credentials, the selected model, default provider, and pilot settings stay unchanged.
+            </p>
+          </div>
+          {props.canConfigure ? (
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => void patchAiEnabled(true)} disabled={busy !== null || aiEnabled}>
+                Enable AI Providers
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void patchAiEnabled(false)} disabled={busy !== null || !props.aiIntegration?.enabled}>
+                Disable AI Providers
+              </Button>
+            </div>
+          ) : (
+            <p className="text-xs text-[#8a7a65]">Only Super Admin can enable or disable AI Providers.</p>
+          )}
+        </div>
+        <dl className="grid gap-1 text-xs text-[#6b5d4d]">
+          <div className="flex justify-between gap-2">
+            <dt>AI integration enabled</dt>
+            <dd className="font-medium text-[#3d3428]">{aiEnabled ? "Yes" : "No"}</dd>
+          </div>
+          <div className="flex justify-between gap-2">
+            <dt>Gemini connected</dt>
+            <dd className="font-medium text-[#3d3428]">{geminiConnected ? "Yes" : "No"}</dd>
+          </div>
+          <div className="flex justify-between gap-2">
+            <dt>Conversation model ready</dt>
+            <dd className="font-medium text-[#3d3428]">{conversationReady ? `Yes · ${defaultModel}` : "No"}</dd>
+          </div>
+          <div className="flex justify-between gap-2">
+            <dt>Transcription model ready</dt>
+            <dd className="font-medium text-[#3d3428]">{transcriptionReady ? `Yes · ${geminiModel}` : "No"}</dd>
+          </div>
+          <div className="flex justify-between gap-2">
+            <dt>Live AI pilot approved</dt>
+            <dd className="font-medium text-[#3d3428]">{pilotApproved ? "Yes" : "No"}</dd>
+          </div>
+        </dl>
+        {props.canConfigure ? (
+          <Button size="sm" variant="outline" onClick={() => void verifyGeminiAudio()} disabled={busy !== null || !gemini?.has_secrets}>
+            Verify Gemini 2.5 Flash audio transcription
+          </Button>
+        ) : null}
+      </div>
+
       <div className="space-y-2">
         <p className="text-xs font-medium text-[#3d3428]">Configured providers</p>
         {configuredProviders.length === 0 ? (

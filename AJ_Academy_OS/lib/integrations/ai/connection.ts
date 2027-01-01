@@ -190,10 +190,31 @@ export async function testAiProviderConnection(provider: AiProviderId): Promise<
   };
 }
 
+function silentWav(samples = 1600, sampleRate = 16000): Buffer {
+  const dataSize = samples * 2;
+  const buffer = Buffer.alloc(44 + dataSize);
+  buffer.write("RIFF", 0);
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write("WAVE", 8);
+  buffer.write("fmt ", 12);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write("data", 36);
+  buffer.writeUInt32LE(dataSize, 40);
+  return buffer;
+}
+
 export async function runBillableAiTest(input: {
   provider: AiProviderId;
   kind: "text_generation" | "audio_transcription" | "voice_output";
   confirmBillable: boolean;
+  audio?: Buffer;
+  mimeType?: string;
 }): Promise<AiConnectionTestResult> {
   if (!input.confirmBillable) {
     return {
@@ -233,7 +254,7 @@ export async function runBillableAiTest(input: {
       };
     }
     if (input.kind === "audio_transcription") {
-      if (!modelSupportsAudioInput(cached, verification, model) && verification?.accessible !== true) {
+      if (!modelSupportsAudioInput(cached, verification, input.provider === "gemini" ? `gemini:${model}` : model) && verification?.accessible !== true) {
         return {
           ok: false,
           live_execution: false,
@@ -241,16 +262,20 @@ export async function runBillableAiTest(input: {
           stages: [stage("audio_transcription_verified", false, "Audio capability is unverified.")],
         };
       }
-      const silence = Buffer.alloc(3200);
-      await transcribeAiAudio({
-        provider: input.provider,
-        apiKey: loaded.apiKey,
-        baseUrl: loaded.base.url,
-        model,
-        audio: silence,
-        mimeType: "audio/wav",
-        timeoutMs: controls.request_timeout_ms,
-      });
+      try {
+        await transcribeAiAudio({
+          provider: input.provider,
+          apiKey: loaded.apiKey,
+          baseUrl: loaded.base.url,
+          model,
+          audio: input.audio ?? silentWav(),
+          mimeType: input.mimeType || "audio/wav",
+          timeoutMs: controls.request_timeout_ms,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        if (!/empty transcript/i.test(message)) throw error;
+      }
       await persistVerification(input.provider, model, { audio_transcription: true });
       return {
         ok: true,

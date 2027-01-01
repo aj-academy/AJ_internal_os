@@ -117,6 +117,18 @@ export type GuruProviderStatus = {
   live_ai_pilot_enabled: boolean;
   live_writes_enabled: boolean;
   active_provider: string;
+  live_block_reason: string | null;
+  ai_activation: {
+    ai_integration_enabled: boolean;
+    gemini_connected: boolean;
+    conversation_model_ready: boolean;
+    transcription_model_ready: boolean;
+    live_ai_pilot_approved: boolean;
+    live_provider_calls_allowed: boolean;
+    default_provider: string;
+    conversation_model: string;
+    transcription_model: string;
+  };
 };
 
 export type GuruIntentFields = {

@@ -6,14 +6,7 @@ import { hydrateIntegrationRuntimeSecrets, getCachedGuruRuntimeSecrets } from "@
 import type { GuruProviderStatus } from "@/types/guru-command-centre";
 import { GURU_MASTER_INSTRUCTIONS } from "@/lib/guru/command-centre/masterInstructions";
 import { isSuperAdminRole } from "@/lib/guru/command-centre/permissions";
-
-function readEnv(name: string): string {
-  return (process.env[name] || "").trim();
-}
-
-function liveProviderCallsAllowed(): boolean {
-  return readEnv("GURU_LIVE_PROVIDER_CALLS").toLowerCase() === "true";
-}
+import { getAiActivationStatus, liveAiBlockReason, liveProviderCallsAllowed } from "@/lib/integrations/ai/activation";
 
 function assignmentReady(assignment: AiAssignment): boolean {
   if (!isAiProviderId(assignment.provider)) return false;
@@ -45,6 +38,8 @@ export function getGuruProviderStatus(actorRole?: string | null): GuruProviderSt
     live_ai_pilot_enabled: runtime.liveAiPilotEnabled,
     live_writes_enabled: false,
     active_provider: live_calls_enabled && isAiProviderId(conversation) ? conversation : "mock",
+    ai_activation: getAiActivationStatus(),
+    live_block_reason: live_calls_enabled ? null : liveAiBlockReason(actorRole),
   };
 }
 
